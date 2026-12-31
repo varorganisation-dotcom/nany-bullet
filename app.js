@@ -373,7 +373,7 @@ const V = {
       return tete + `<div class="moisn"><button class="bt cl pt2" data-a="sem" data-v="-7" aria-label="Semaine précédente">‹</button><h2>Du ${jolie(l)} au ${jolie(plusJ(l, 6))}</h2><button class="bt cl pt2" data-a="sem" data-v="7" aria-label="Semaine suivante">›</button></div><div class="sem">${h}</div><p><button class="bt" data-a="semCourses" data-d="${l}">🛒 Mettre les ingrédients dans les courses</button></p>`;
     }
     const R = tous(x => x.k === 'recette').sort((a, b) => a.titre.localeCompare(b.titre));
-    return tete + `<form class="vite" data-f="recette"><input name="v" type="search" placeholder="Chercher sur Marmiton, ou coller un lien" aria-label="Chercher une recette sur Marmiton ou coller un lien" enterkeyhint="search"><button class="bt">Chercher</button></form><p style="margin:-4px 0 14px"><a target="_blank" rel="noopener" href="https://www.marmiton.org/">Ouvrir Marmiton</a></p>` +
+    return tete + `<p><button class="bt" data-a="frigoVue">🧑‍🍳 Qu'est-ce que je cuisine avec ce que j'ai ?</button></p><form class="vite" data-f="recette"><input name="v" type="search" placeholder="Chercher sur Marmiton, ou coller un lien" aria-label="Chercher une recette sur Marmiton ou coller un lien" enterkeyhint="search"><button class="bt">Chercher</button></form><p style="margin:-4px 0 14px"><a target="_blank" rel="noopener" href="https://www.marmiton.org/">Ouvrir Marmiton</a></p>` +
       (R.length ? `<div class="rec">${R.map(r => `<button data-a="recette" data-id="${esc(r.id)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="ph">🍲</div>'}<div><h3>${esc(r.titre)}</h3><small class="pet">${+r.min ? esc(r.min) + ' min' : ''}</small></div></button>`).join('')}</div>` : vide('Cherche un plat ou un ingrédient, puis touche la recette pour la garder ici.'));
   },
   sante() {
@@ -480,10 +480,10 @@ function reglages() {
     ${connecte() ? `<h2>Mes autres applis</h2>${Object.entries(SVC).map(([k, v]) => `<div class="car"><span class="x"><h3>${v.n}</h3><small>${S.liens?.[k] ? 'Connecté' : v.d}</small></span><button class="bt pt2 ${S.liens?.[k] ? 'cl' : ''}" data-a="${S.liens?.[k] ? 'delier' : 'lierVue'}" data-v="${k}">${S.liens?.[k] ? 'Déconnecter' : 'Connecter'}</button></div>`).join('')}` : ''}
     <h2>Récupérer mes données</h2><div class="rang"><button class="bt cl pt2" data-a="importer">Importer depuis une autre appli</button></div>
     <h2>Sauvegarde</h2><div class="rang"><button class="bt cl pt2" data-a="exporter">Télécharger une sauvegarde</button></div>
-    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 3</p>`);
+    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 4</p>`);
 }
 const SVC = {
-  gemini: { n: 'Gemini', d: 'Comptes rendus de réunion et lecture d\'ordonnance', u: 'https://aistudio.google.com/apikey', b: 'Ouvrir Google AI Studio', e: ['Ouvre Google AI Studio avec le bouton ci-dessous, avec ton compte Gmail.', 'Accepte les conditions si on te le demande.', 'Clique sur « Créer une clé API » (Create API key), puis copie-la.', 'Reviens ici et colle-la. N\'ajoute pas de carte bancaire : la version gratuite suffit pour commencer.'] },
+  gemini: { n: 'Gemini', d: 'Réunions, ordonnances et idées de recettes', u: 'https://aistudio.google.com/apikey', b: 'Ouvrir Google AI Studio', e: ['Ouvre Google AI Studio avec le bouton ci-dessous, avec ton compte Gmail.', 'Accepte les conditions si on te le demande.', 'Clique sur « Créer une clé API » (Create API key), puis copie-la.', 'Reviens ici et colle-la. N\'ajoute pas de carte bancaire : la version gratuite suffit pour commencer.'] },
   todoist: { n: 'Todoist', d: 'Tes tâches, dans les deux sens', u: 'https://app.todoist.com/app/settings/integrations/developer', b: 'Ouvrir Todoist', e: ['Ouvre Todoist avec le bouton ci-dessous, sur l\'ordinateur de préférence.', 'Va dans Paramètres, puis Intégrations, puis l\'onglet Développeur.', 'Clique sur « Copier le token API » (Copy API token).', 'Reviens ici et colle-le.'] },
   notion: { n: 'Notion', d: 'Tes pages, à lire dans Réunions', u: 'https://www.notion.so/developers/tokens', b: 'Ouvrir Notion', e: ['Ouvre Notion avec le bouton ci-dessous.', 'Clique sur « New token », écris Nany Bullet et coche « Notion API ».', 'Choisis la durée la plus longue. Sans choix, la clé dure un an.', 'Clique sur « Create token », copie la clé et colle-la ici.'] }
 };
@@ -591,7 +591,7 @@ function versCourses(L) {
 async function copier(t) { try { await navigator.clipboard.writeText(t); toast('Lien copié'); } catch (e) { toast('Copie impossible, sélectionne le lien.'); } }
 
 const A = {
-  ...ARec, ...AOrdo,
+  ...ARec, ...AOrdo, ...AFrigo,
   vue: e => { vue = e.v; filtre = ''; dessiner(); }, fermer, annuler: () => { const f = annule; annule = null; $('#toast').innerHTML = ''; f && f(); },
   jour: e => { jour = e.v; mois = jour.slice(0, 7); dessiner(); }, mois: e => { const [y, m] = mois.split('-').map(Number), d = new Date(y, m - 1 + +e.v, 1, 12); mois = ymd(d).slice(0, 7); jour = mois === auj().slice(0, 7) ? auj() : ymd(d); dessiner(); },
   sem: e => { jour = plusJ(jour, +e.v); mois = jour.slice(0, 7); dessiner(); }, sous: e => { sous = e.v; dessiner(); },
@@ -649,6 +649,7 @@ document.addEventListener('submit', async e => {
   if (t === 'liste') { const id = f.dataset.id || uid(); fermer(); filtre = id; sauver({ ...(S.m[id] || { id, k: 'liste', rub: vue }), titre: v }); }
   if (t === 'repas') metRepas(f.dataset.d, f.dataset.m, f.dataset.id, v, '');
   if (t === 'partage') { f.elements.v.value = ''; majPartage({ id: uid(), ...(partage.rub === 'courses' ? article(v) : { titre: v }), fait: false }); }
+  if (t === 'frigo') return frigoPlus(v);
   if (t === 'rec') return recDemarre(f);
   if (t === 'recNom') return renommer(f.dataset.id, f.dataset.v, v);
   if (t === 'lier') {
