@@ -285,6 +285,7 @@ function fiche(id) {
   for (const [n, t] of [['apporter', 'À apporter'], ['cadeaux', 'Idées cadeaux']]) if (lignes(it[n]).length)
     h += `<div class="inf"><b>${t}</b>${lignes(it[n]).map((x, i) => `<label class="lig"><input type="checkbox" data-ck="${n}" data-id="${esc(id)}" data-n="${i}" ${(it[n + 'Ok'] || []).includes(x) ? 'checked' : ''}>${esc(x)}</label>`).join('')}</div>`;
   h += L('Notes', it.notes);
+  if (it.k === 'reunion' && !it.no) h = reunionBloc(it) + h;
   if (it.k === 'reunion') { const a = tous(x => x.src === id); if (a.length) h += `<h2>À faire après</h2>${a.map(x => carTache(x)).join('')}`; }
   if (['rdv', 'tache', 'reunion', 'anniv'].includes(it.k) && !it.no) {
     h += L('Rappel repoussé', it.snooze && it.snooze.slice(0, 16) > auj() + 'T' + maint() && rel(it.snooze.slice(0, 10)) + ' à ' + heure(it.snooze.slice(11)));
@@ -378,7 +379,7 @@ const V = {
   sante() {
     const A = auj(), R = tous(x => x.rub === 'sante' && x.k === 'rdv').map(x => ({ x, d: x.rep ? occ(x, A, plusJ(A, 400))[0] || x.d : x.d })).sort((a, b) => a.d.localeCompare(b.d)), M = tous(x => x.k === 'medoc'), P = tous(x => x.k === 'patho'), pr = prises(A);
     const c = ({ x, d }) => carFiche(x, [x.spec, rel(d), x.lieu].filter(Boolean).map(esc).join(' · '), heure(x.t)), pas = R.filter(r => r.d < A).reverse().slice(0, 8);
-    return `<h2>Prochains rendez-vous</h2>${R.filter(r => r.d >= A).map(c).join('') || vide('Aucun rendez-vous à venir.')}
+    return `<p><button class="bt" data-a="ordoVue">📷 Photographier une ordonnance</button></p><h2>Prochains rendez-vous</h2>${R.filter(r => r.d >= A).map(c).join('') || vide('Aucun rendez-vous à venir.')}
       ${pr.length ? `<h2>À prendre aujourd'hui</h2>${pr.map(x => carPrise(x, A)).join('')}` : ''}
       <h2>Mes médicaments</h2>${M.filter(m => !m.arret).map(m => carFiche(m, esc([m.dose, (m.heures || []).map(heure).join(', ')].filter(Boolean).join(' · ')))).join('') || vide('Aucun médicament noté.')}
       <h2>Mes pathologies</h2>${P.map(p => `<button class="car" data-a="fiche" data-id="${esc(p.id)}"><span class="e">📋</span><span class="x"><h3>${esc(p.titre)}</h3><small>${[p.depuis && 'depuis ' + p.depuis, p.avec].filter(Boolean).map(esc).join(' · ')}</small></span></button>`).join('') || vide('Rien de noté.')}
@@ -386,9 +387,10 @@ const V = {
   },
   reunions() {
     const R = tous(x => x.k === 'reunion').sort((a, b) => (b.d || '9').localeCompare(a.d || '9')), A = auj();
-    const c = x => { const t = tous(y => y.src === x.id), n = t.filter(y => !y.fait).length; return carFiche(x, [x.d && rel(x.d), x.avec, t.length && (n ? n + ' à faire' : 'tout est fait')].filter(Boolean).map(esc).join(' · ') + (x.notes ? '<br>' + esc(x.notes.slice(0, 90)) : ''), heure(x.t)); };
+    const c = x => { const t = tous(y => y.src === x.id), n = t.filter(y => !y.fait).length; return carFiche(x, [enTraitement[x.id] && '⏳ analyse en cours', x.cr && '📄 compte rendu', x.d && rel(x.d), x.avec, t.length && (n ? n + ' à faire' : 'tout est fait')].filter(Boolean).map(esc).join(' · ') + (x.notes ? '<br>' + esc(x.notes.slice(0, 90)) : ''), heure(x.t)); };
     const N = R.filter(x => x.no).sort((a, b) => (b.nd || '').localeCompare(a.nd || '')), v = R.filter(x => !x.no && (!x.d || x.d >= A)).reverse(), p = R.filter(x => x.d && x.d < A);
-    return R.length ? (v.length ? `<h2>À venir</h2>${v.map(c).join('')}` : '') + (p.length ? `<h2>Passées</h2>${p.map(c).join('')}` : '') + (N.length ? `<h2>Mes pages Notion</h2>${N.map(c).join('')}` : '') : vide('Note ici tes réunions. Les choses à faire après iront toutes seules dans À faire.');
+    const rec = '<p><button class="bt" data-a="recVue">🎙️ Enregistrer une réunion</button></p>', att = R.filter(x => jobs[x.id] && !x.cr && !enTraitement[x.id]);
+    return rec + (att.length ? `<div class="bande"><span>${att.length > 1 ? att.length + ' enregistrements attendent' : 'Un enregistrement attend'} d'être analysé${att.length > 1 ? 's' : ''}.</span><button class="bt pt2" data-a="recTraite" data-id="${esc(att[0].id)}">Analyser</button></div>` : '') + (R.length ? (v.length ? `<h2>À venir</h2>${v.map(c).join('')}` : '') + (p.length ? `<h2>Passées</h2>${p.map(c).join('')}` : '') + (N.length ? `<h2>Mes pages Notion</h2>${N.map(c).join('')}` : '') : vide('Note ici tes réunions. Les choses à faire après iront toutes seules dans À faire.'));
   },
   travail() {
     const A = auj(), G = (S.sansGoogle ? [] : evs(A, plusJ(A, 30)).filter(e => e.g !== undefined)).slice(0, 25), T = tous(x => x.rub === 'travail' && x.k === 'tache' && !x.fait).sort(parDate);
@@ -478,9 +480,10 @@ function reglages() {
     ${connecte() ? `<h2>Mes autres applis</h2>${Object.entries(SVC).map(([k, v]) => `<div class="car"><span class="x"><h3>${v.n}</h3><small>${S.liens?.[k] ? 'Connecté' : v.d}</small></span><button class="bt pt2 ${S.liens?.[k] ? 'cl' : ''}" data-a="${S.liens?.[k] ? 'delier' : 'lierVue'}" data-v="${k}">${S.liens?.[k] ? 'Déconnecter' : 'Connecter'}</button></div>`).join('')}` : ''}
     <h2>Récupérer mes données</h2><div class="rang"><button class="bt cl pt2" data-a="importer">Importer depuis une autre appli</button></div>
     <h2>Sauvegarde</h2><div class="rang"><button class="bt cl pt2" data-a="exporter">Télécharger une sauvegarde</button></div>
-    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 2</p>`);
+    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 3</p>`);
 }
 const SVC = {
+  gemini: { n: 'Gemini', d: 'Comptes rendus de réunion et lecture d\'ordonnance', u: 'https://aistudio.google.com/apikey', b: 'Ouvrir Google AI Studio', e: ['Ouvre Google AI Studio avec le bouton ci-dessous, avec ton compte Gmail.', 'Accepte les conditions si on te le demande.', 'Clique sur « Créer une clé API » (Create API key), puis copie-la.', 'Reviens ici et colle-la. N\'ajoute pas de carte bancaire : la version gratuite suffit pour commencer.'] },
   todoist: { n: 'Todoist', d: 'Tes tâches, dans les deux sens', u: 'https://app.todoist.com/app/settings/integrations/developer', b: 'Ouvrir Todoist', e: ['Ouvre Todoist avec le bouton ci-dessous, sur l\'ordinateur de préférence.', 'Va dans Paramètres, puis Intégrations, puis l\'onglet Développeur.', 'Clique sur « Copier le token API » (Copy API token).', 'Reviens ici et colle-le.'] },
   notion: { n: 'Notion', d: 'Tes pages, à lire dans Réunions', u: 'https://www.notion.so/developers/tokens', b: 'Ouvrir Notion', e: ['Ouvre Notion avec le bouton ci-dessous.', 'Clique sur « New token », écris Nany Bullet et coche « Notion API ».', 'Choisis la durée la plus longue. Sans choix, la clé dure un an.', 'Clique sur « Create token », copie la clé et colle-la ici.'] }
 };
@@ -588,6 +591,7 @@ function versCourses(L) {
 async function copier(t) { try { await navigator.clipboard.writeText(t); toast('Lien copié'); } catch (e) { toast('Copie impossible, sélectionne le lien.'); } }
 
 const A = {
+  ...ARec, ...AOrdo,
   vue: e => { vue = e.v; filtre = ''; dessiner(); }, fermer, annuler: () => { const f = annule; annule = null; $('#toast').innerHTML = ''; f && f(); },
   jour: e => { jour = e.v; mois = jour.slice(0, 7); dessiner(); }, mois: e => { const [y, m] = mois.split('-').map(Number), d = new Date(y, m - 1 + +e.v, 1, 12); mois = ymd(d).slice(0, 7); jour = mois === auj().slice(0, 7) ? auj() : ymd(d); dessiner(); },
   sem: e => { jour = plusJ(jour, +e.v); mois = jour.slice(0, 7); dessiner(); }, sous: e => { sous = e.v; dessiner(); },
@@ -645,6 +649,8 @@ document.addEventListener('submit', async e => {
   if (t === 'liste') { const id = f.dataset.id || uid(); fermer(); filtre = id; sauver({ ...(S.m[id] || { id, k: 'liste', rub: vue }), titre: v }); }
   if (t === 'repas') metRepas(f.dataset.d, f.dataset.m, f.dataset.id, v, '');
   if (t === 'partage') { f.elements.v.value = ''; majPartage({ id: uid(), ...(partage.rub === 'courses' ? article(v) : { titre: v }), fait: false }); }
+  if (t === 'rec') return recDemarre(f);
+  if (t === 'recNom') return renommer(f.dataset.id, f.dataset.v, v);
   if (t === 'lier') {
     const b = f.querySelector('button'), k = f.dataset.id; b.disabled = true; b.textContent = 'Vérification…';
     try { S.liens = (await appel(S.conn.id, { a: 'lier', cle: S.conn.cle, svc: k, jeton: v })).liens; garder(); fermer(); toast(SVC[k].n + ' est connecté, tout arrive.'); sync(true); }
@@ -663,7 +669,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id !== 'q') return; const q = norm(e.target.value);
-  $('#res').innerHTML = q.length < 2 ? '' : tous(x => x.k !== 'liste' && norm([x.titre, x.notes, x.lieu, x.avec, x.spec, x.ingr, x.cadeaux].join(' ')).includes(q)).slice(0, 40).map(x => `<button class="car" style="${coul(x.rub)}" data-a="${x.k === 'recette' ? 'recette' : x.k === 'course' ? 'modif' : x.k === 'repas' ? 'repas' : 'fiche'}" data-id="${esc(x.id)}"><span class="e">${icoDe(x)}</span><span class="x"><h3>${esc(x.titre)}</h3><small>${RUB[x.rub].n}${x.d && x.k !== 'medoc' ? ' · ' + rel(x.d) : ''}</small></span></button>`).join('') || vide('Rien trouvé.');
+  $('#res').innerHTML = q.length < 2 ? '' : tous(x => x.k !== 'liste' && norm([x.titre, x.notes, x.lieu, x.avec, x.spec, x.ingr, x.cadeaux, x.trans, x.cr && JSON.stringify(x.cr)].join(' ')).includes(q)).slice(0, 40).map(x => `<button class="car" style="${coul(x.rub)}" data-a="${x.k === 'recette' ? 'recette' : x.k === 'course' ? 'modif' : x.k === 'repas' ? 'repas' : 'fiche'}" data-id="${esc(x.id)}"><span class="e">${icoDe(x)}</span><span class="x"><h3>${esc(x.titre)}</h3><small>${RUB[x.rub].n}${x.d && x.k !== 'medoc' ? ' · ' + rel(x.d) : ''}</small></span></button>`).join('') || vide('Rien trouvé.');
 });
 
 /* ---------- Liste partagée, ouverte par une autre personne ---------- */
@@ -709,4 +715,5 @@ function demarrer() {
 }
 window.addEventListener('hashchange', demarrer);
 demarrer();
+chargerJobs().then(() => { if (Object.keys(jobs).length && vue === 'reunions') dessiner(); });
 if ('serviceWorker' in navigator && !DEV) navigator.serviceWorker.register('sw.js');

@@ -122,3 +122,10 @@ dialog::backdrop{background:#2b244088}
  #toast{bottom:34px}
 }
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:mt .2s ease-out}@keyframes mt{from{transform:translateY(24px);opacity:.4}}}
+#rec{position:fixed;left:50%;transform:translateX(-50%);top:calc(74px + env(safe-area-inset-top));z-index:8;background:#B3231D;color:#fff;border-radius:16px;padding:7px 8px 7px 16px;display:flex;gap:8px;align-items:center;box-shadow:0 6px 18px #2b244055;font:600 1rem Fredoka,system-ui;white-space:nowrap;font-variant-numeric:tabular-nums}
+#rec button{background:#ffffff33;min-height:42px;padding:0 12px;border-radius:11px}
+.qui{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.qui h2{flex:1;min-width:120px}
+.fp ul{margin:6px 0;padding-left:20px}
+.om{border:1px solid var(--trait);border-left:7px solid var(--c);border-radius:14px;padding:8px 12px 2px;margin:0 0 14px;min-width:0}
+.om .lu{margin:2px 0 8px;font-style:italic;overflow-wrap:anywhere}.om .retard{margin:4px 0 8px}
+.bt:has(+#of:focus-visible){outline:3px solid var(--f);outline-offset:2px}
