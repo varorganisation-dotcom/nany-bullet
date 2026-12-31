@@ -41,6 +41,8 @@ a{color:var(--f)}
 .ck{width:30px;height:30px;border-radius:9px;border:2.5px solid var(--c);background:#fff;flex:none;display:grid;place-items:center;font-size:1.05rem;line-height:1;color:var(--i);position:relative}
 .ck::after{content:"";position:absolute;inset:-8px}
 .ck[aria-checked=true]{background:var(--c)}
+.qte{flex:none;min-height:40px;display:inline-flex;align-items:center;padding:4px 11px;border-radius:11px;background:#E6F4EC;color:var(--f);font:600 .98rem Fredoka,system-ui;white-space:nowrap}
+.fait .qte{opacity:.6}
 .vide{padding:26px 14px;text-align:center;color:var(--gris);background:#fffc;border:2px dashed var(--trait);border-radius:16px;margin:12px 0}
 .puces{display:flex;gap:7px;overflow-x:auto;margin:0 -16px 10px;padding:3px 16px;scrollbar-width:none}
 .puce{flex:none;min-height:40px;padding:6px 14px;border-radius:20px;border:2px solid var(--c);background:#fff;color:var(--f);font-weight:600}

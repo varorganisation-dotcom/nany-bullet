@@ -47,6 +47,36 @@ const rel = d => { const n = ecart(auj(), d); return n === 0 ? 'aujourd\'hui' : 
 const coul = r => { const x = RUB[r] || RUB.agenda; return `--c:${x.c};--f:${x.f};--i:${x.t}`; };
 const rayon = t => { const m = norm(t).split(/[^a-z]+/).map(x => x.replace(/[sx]$/, '')); for (const r in RAYONS) { const L = RAYONS[r].split(' '); if (m.some(x => x && L.includes(x))) return r; } return 'Autres'; };
 
+/* ---------- Quantités des courses ---------- */
+const UNITES = { '': 'pièce(s)', g: 'g', kg: 'kg', ml: 'ml', cl: 'cl', L: 'L', sachet: 'sachet(s)', 'boîte': 'boîte(s)', paquet: 'paquet(s)', bouteille: 'bouteille(s)', pot: 'pot(s)', brique: 'brique(s)', tranche: 'tranche(s)', botte: 'botte(s)', gousse: 'gousse(s)', 'c. à soupe': 'cuillère(s) à soupe', 'c. à café': 'cuillère(s) à café', 'pincée': 'pincée(s)' };
+const U_RE = [['kg', 'kg|kilos?|kilogrammes?'], ['g', 'g|gr|grammes?'], ['ml', 'ml|millilitres?'], ['cl', 'cl|centilitres?'], ['dl', 'dl|décilitres?'], ['L', 'l|litres?'], ['c. à soupe', '(?:cuill[eè]res?|cuill?\\.?|c\\.?) ?(?:à|a) ?(?:soupe|s\\.?)|càs|cas'], ['c. à café', '(?:cuill[eè]res?|cuill?\\.?|c\\.?) ?(?:à|a) ?(?:café|cafe|c\\.?)|càc|cac'],
+  ['sachet', 'sachets?'], ['boîte', 'bo[iî]tes?'], ['paquet', 'paquets?'], ['bouteille', 'bouteilles?'], ['pot', 'pots?'], ['brique', 'briques?'], ['tranche', 'tranches?'], ['botte', 'bottes?'], ['gousse', 'gousses?'], ['pincée', 'pinc[ée]es?']];
+const U_TOUT = U_RE.map(x => x[1]).join('|'), NB = '\\d+(?:[.,]\\d+)?(?: ?\\/ ?\\d+)?|½|¼|¾';
+const nombre = s => { s = String(s || '').replace(',', '.').trim(); const f = { '½': .5, '¼': .25, '¾': .75 }[s]; if (f) return f; const [a, b] = s.split('/').map(Number); return b ? a / b : a || 0; };
+const nbTxt = n => String(Math.round(n * 100) / 100).replace('.', ',');
+/* « 2 kg de tomates », « tomates 2 kg », « lait x2 » : nom, quantité et unité */
+function article(s) {
+  s = s.trim(); let n = '', u = '', t = s;
+  const a = s.match(new RegExp(`^(${NB})(?:\\s*(${U_TOUT})(?=\\s|$)|(?=\\s))\\s*(?:de |du |des |d['’])?\\s*(.+)$`, 'i')), b = s.match(new RegExp(`^(.+?)\\s+(?:x ?(${NB})|(${NB})\\s*(${U_TOUT}))$`, 'i'));
+  if (a && !/^(à|a|ou|x|%|-)(\s|\d|$)/i.test(a[3])) [, n, u, t] = a; else if (b) { t = b[1]; n = b[2] || b[3]; u = b[4]; }
+  u = u ? (U_RE.find(x => new RegExp(`^(?:${x[1]})$`, 'i').test(u)) || [''])[0] : '';
+  let q = nombre(n); if (u === 'dl') { u = 'cl'; q *= 10; }
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  return { titre: t, qte: q ? nbTxt(q) : '', unite: q ? u : '', rayon: rayon(t) };
+}
+const qteTxt = x => { const n = nombre(x.qte); if (!n) return ''; if (!x.unite) return '× ' + nbTxt(n); return nbTxt(n) + ' ' + x.unite + (n >= 2 && /^(sachet|boîte|paquet|bouteille|pot|brique|tranche|botte|gousse|pincée)$/.test(x.unite) ? 's' : ''); };
+const BASE = { g: ['g', 1], kg: ['g', 1000], ml: ['ml', 1], cl: ['ml', 10], L: ['ml', 1000] };
+/* Additionne deux quantités si les unités vont ensemble, sinon null */
+function additionne(x, y) {
+  const a = nombre(x.qte), b = nombre(y.qte); if (!a || !b) return null;
+  const p = BASE[x.unite], q = BASE[y.unite];
+  if (x.unite === y.unite) { const n = a + b; if (n < 1000 || !/^(g|ml)$/.test(x.unite)) return { qte: nbTxt(n), unite: x.unite }; }
+  if (!p || !q || p[0] !== q[0]) return null;
+  const n = a * p[1] + b * q[1]; if (p[0] === 'g') return n >= 1000 ? { qte: nbTxt(n / 1000), unite: 'kg' } : { qte: nbTxt(n), unite: 'g' };
+  return n >= 1000 ? { qte: nbTxt(n / 1000), unite: 'L' } : { qte: nbTxt(n / 10), unite: 'cl' };
+}
+const memeNom = s => norm(s).split(/\s+/).map(x => x.replace(/[sx]$/, '')).join(' ');
+
 /* ---------- Données ---------- */
 let demo = localStorage.nbDemo === '1';
 const cleS = () => demo ? 'nbDemoData' : 'nbData';
@@ -70,7 +100,7 @@ const change = (id, ch) => sauver({ ...S.m[id], ...ch });
 function supprimer(id) {
   const av = S.m[id], enf = av.k === 'liste' ? tous(x => x.liste === id) : [];
   [av, ...enf].forEach(x => sauver({ id: x.id, k: x.k, rub: x.rub, sup: true, maj: x.maj }, true));
-  garder(); dessiner(); planifier();
+  garder(); dessiner(); planifier(av.td ? 7000 : 1500);
   toast('Supprimé', () => { [av, ...enf].forEach(x => sauver({ ...x, maj: S.m[x.id].maj }, true)); garder(); dessiner(); planifier(); });
 }
 
@@ -86,6 +116,7 @@ function versGoogle(it) {
     return { ev, task: null };
   }
   if (!['rdv', 'tache', 'reunion', 'anniv'].includes(it.k)) return vide;
+  if (it.no || it.td && !rap.length && !it.snooze && !it.rep) return vide;
   if (it.k === 'tache' && !it.t && !it.rep && !rap.length && !it.snooze)
     return { ev, task: { titre: it.titre, d: it.d || '', notes: it.notes || '', fait: !!it.fait } };
   if (!it.d && !it.snooze) return vide;
@@ -157,7 +188,7 @@ const FORM = {
   'anniv:anniv': { n: 'Anniversaire', i: '🎂', c: [{ l: 'Prénom', q: 1 }, 'titre', { l: 'Date de naissance', t: 'date' }, 'd', { l: 'Je ne connais pas l\'année', t: 'oui' }, 'sansAn', { l: 'Idées cadeaux (une par ligne)', t: 'texte' }, 'cadeaux', C.rappels, 'rappels', C.notes, 'notes'], z: { rappels: [-540, 9540] }, dq: 1 },
   'sorties:rdv': { n: 'Sortie ou invitation', i: '🎉', c: [C.titre, 'titre', { l: 'Type', t: 'choix', o: { Sortie: 'Sortie', Invitation: 'Invitation' } }, 'sous', C.d, 'd', C.t, 't', { l: 'Avec qui' }, 'avec', C.lieu, 'lieu', { l: 'Ma réponse', t: 'choix', o: { '': 'Rien à répondre', attente: 'À répondre', oui: 'J\'y vais', non: 'Je n\'y vais pas' } }, 'reponse', { l: 'À apporter (une chose par ligne)', t: 'texte' }, 'apporter', C.rappels, 'rappels', C.notes, 'notes'], z: { sous: 'Sortie', rappels: [1440, 120] } },
   'recettes:recette': { n: 'Recette', i: '🍳', c: [C.titre, 'titre', { l: 'Nombre de personnes' }, 'pers', { l: 'Temps total (minutes)', t: 'number' }, 'min', { l: 'Ingrédients (un par ligne)', t: 'texte', h: 170 }, 'ingr', { l: 'Préparation (une étape par ligne)', t: 'texte', h: 170 }, 'etapes', { l: 'Lien', t: 'url' }, 'url', C.notes, 'notes'] },
-  'courses:course': { n: 'Article', i: '🛒', c: [{ l: 'Article', q: 1 }, 'titre', { l: 'Rayon', t: 'choix', o: Object.fromEntries([...Object.keys(RAYONS), 'Autres'].map(x => [x, x])) }, 'rayon', { l: 'Liste', t: 'liste' }, 'liste'] }
+  'courses:course': { n: 'Article', i: '🛒', c: [{ l: 'Article', q: 1 }, 'titre', { l: 'Quantité, poids ou volume', m: 'decimal' }, 'qte', { l: 'Unité', t: 'choix', o: UNITES }, 'unite', { l: 'Rayon', t: 'choix', o: Object.fromEntries([...Object.keys(RAYONS), 'Autres'].map(x => [x, x])) }, 'rayon', { l: 'Liste', t: 'liste' }, 'liste'] }
 };
 const champs = f => { const r = []; for (let i = 0; i < f.c.length; i += 2) r.push([f.c[i + 1], f.c[i]]); return r; };
 const listes = r => tous(x => x.k === 'liste' && x.rub === r).sort((a, b) => a.titre.localeCompare(b.titre));
@@ -180,11 +211,12 @@ function formulaire(cle, it, neuf) {
     else if (c.t === 'rappels') return `<div class="ch"><div class="lb">${c.l}</div><div class="opt" id="raps">${rapHtml(v.t, (x || []).map(Number))}</div></div>`;
     else if (c.t === 'oui') return `<div class="ch opt"><label><input type="checkbox" name="${n}" ${x ? 'checked' : ''}>${c.l}</label></div>`;
     else if (c.t === 'heures') return `<div class="ch"><div class="lb">${c.l}</div><div class="opt" id="heures">${(x || []).map(hInput).join('')}<button type="button" class="bt cl pt2" data-a="plusHeure">+ une heure</button></div></div>`;
-    else e = `<input id="${id}" name="${n}" type="${c.t || 'text'}" value="${esc(x)}" autocomplete="off">`;
+    else e = `<input id="${id}" name="${n}" type="${c.t || 'text'}" value="${esc(x)}" autocomplete="off" ${c.m ? `inputmode="${c.m}"` : ''}>`;
     return `<div class="ch">${lab}${e}</div>`;
   });
   // date, heure et fin côte à côte
-  const html = h.join('').replace(/(<div class="ch"><label for="f_d">.*?<\/div>)(<div class="ch"><label for="f_t">.*?<\/div>)(<div class="ch"><label for="f_fin">.*?<\/div>)?/s, '<div class="duo">$1$2$3</div>');
+  const html = h.join('').replace(/(<div class="ch"><label for="f_d">.*?<\/div>)(<div class="ch"><label for="f_t">.*?<\/div>)(<div class="ch"><label for="f_fin">.*?<\/div>)?/s, '<div class="duo">$1$2$3</div>')
+    .replace(/(<div class="ch"><label for="f_qte">.*?<\/div>)(<div class="ch"><label for="f_unite">.*?<\/div>)/s, '<div class="duo">$1$2</div>');
   fenetre(rub, (neuf ? 'Ajouter : ' : 'Modifier : ') + f.n, `<form id="fm">${html}</form>`,
     `<button class="bt" data-a="enregistrer">Enregistrer</button>${neuf ? '' : `<button class="bt sup" data-a="suppr" data-id="${esc(v.id)}">Supprimer</button>`}`);
   if (neuf && matchMedia('(min-width:900px)').matches) $('#f_titre').focus();
@@ -205,7 +237,10 @@ function enregistrer() {
   }
   if (it.k === 'medoc' && !ch.d) ch.d = auj();
   if (ch.rep === 'wd') while (dt(ch.d).getDay() % 6 === 0) ch.d = plusJ(ch.d, 1);
-  if (cle === 'courses:course' && neuf) ch.rayon = rayon(ch.titre);
+  if (cle === 'courses:course') {
+    if (ch.qte && !nombre(ch.qte)) { toast('La quantité doit être un nombre.'); fm.elements.qte.focus(); return; }
+    if (neuf) { const a = article(ch.titre); ch.titre = a.titre; ch.rayon = a.rayon; if (!ch.qte) { ch.qte = a.qte; ch.unite = a.unite; } }
+  }
   if (ch.d !== it.d || ch.t !== it.t) ch.snooze = '';
   let n = { ...it, ...ch };
   if (it.k === 'reunion') {
@@ -251,13 +286,13 @@ function fiche(id) {
     h += `<div class="inf"><b>${t}</b>${lignes(it[n]).map((x, i) => `<label class="lig"><input type="checkbox" data-ck="${n}" data-id="${esc(id)}" data-n="${i}" ${(it[n + 'Ok'] || []).includes(x) ? 'checked' : ''}>${esc(x)}</label>`).join('')}</div>`;
   h += L('Notes', it.notes);
   if (it.k === 'reunion') { const a = tous(x => x.src === id); if (a.length) h += `<h2>À faire après</h2>${a.map(x => carTache(x)).join('')}`; }
-  if (['rdv', 'tache', 'reunion', 'anniv'].includes(it.k)) {
+  if (['rdv', 'tache', 'reunion', 'anniv'].includes(it.k) && !it.no) {
     h += L('Rappel repoussé', it.snooze && it.snooze.slice(0, 16) > auj() + 'T' + maint() && rel(it.snooze.slice(0, 10)) + ' à ' + heure(it.snooze.slice(11)));
     h += `<h2>Repousser le rappel</h2><div class="opt">${[['h', 'Dans 1 h'], ['s', 'Ce soir 19 h'], ['d', 'Demain 9 h'], ['w', 'Dans 1 semaine']].filter(x => x[0] !== 's' || maint() < '18:45').map(([a, b]) => `<button class="bt cl pt2" data-a="snooze" data-id="${esc(id)}" data-v="${a}">${b}</button>`).join('')}</div>`;
-    if (it.k !== 'anniv' && it.d && !it.rep) h += `<h2>Changer la date</h2><div class="opt"><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="1">Au lendemain</button><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="7">Une semaine plus tard</button></div>`;
+    if (it.k !== 'anniv' && it.d && !it.rep && !it.recTd) h += `<h2>Changer la date</h2><div class="opt"><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="1">Au lendemain</button><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="7">Une semaine plus tard</button></div>`;
   }
   fenetre(it.rub, icoDe(it) + ' ' + it.titre, h || '<p class="pet">Pas de détail.</p>',
-    `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button>${it.k === 'medoc' ? `<button class="bt cl" data-a="arret" data-id="${esc(id)}">${it.arret ? 'Reprendre' : 'Arrêter le traitement'}</button>` : ''}<button class="bt sup" data-a="suppr" data-id="${esc(id)}">Supprimer</button>`);
+    `${it.no ? (/^https:\/\//.test(it.url || '') ? `<a class="bt" data-a="lien" target="_blank" rel="noopener" href="${esc(it.url)}">Ouvrir dans Notion</a>` : '') : `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button>`}${it.k === 'medoc' ? `<button class="bt cl" data-a="arret" data-id="${esc(id)}">${it.arret ? 'Reprendre' : 'Arrêter le traitement'}</button>` : ''}<button class="bt sup" data-a="suppr" data-id="${esc(id)}">${it.no ? 'Masquer' : 'Supprimer'}</button>`);
 }
 function ficheRecette(id) {
   const r = S.m[id];
@@ -275,7 +310,7 @@ const vide = m => `<div class="vide">${m}</div>`;
 const coche = (id, ok, d, l) => `<button class="ck" role="checkbox" aria-checked="${!!ok}" aria-label="${esc(l || 'Fait')}" data-a="coche" data-id="${esc(id)}" data-d="${d || ''}">${ok ? '✓' : ''}</button>`;
 function carTache(it, sansRub) {
   const d = echeance(it), l = it.liste && S.m[it.liste];
-  const m = [d && `<span class="${!it.fait && d < auj() ? 'retard' : ''}">${rel(d)}${it.t ? ' ' + heure(it.t) : ''}</span>`, it.rep && '🔁 ' + REPS[it.rep].toLowerCase(), !sansRub && it.rub !== 'todo' && RUB[it.rub].n, it.sous && esc(it.sous), l && esc(l.titre), it.lg && it.lg !== 'Nany Bullet' && esc(it.lg)].filter(Boolean).join(' · ');
+  const m = [d && `<span class="${!it.fait && d < auj() ? 'retard' : ''}">${rel(d)}${it.t ? ' ' + heure(it.t) : ''}</span>`, it.rep && '🔁 ' + REPS[it.rep].toLowerCase(), it.recTd && '🔁 ' + esc(it.recTd), it.td && it.lg !== 'Todoist' && 'Todoist', !sansRub && it.rub !== 'todo' && RUB[it.rub].n, it.sous && esc(it.sous), l && esc(l.titre), it.lg && it.lg !== 'Nany Bullet' && esc(it.lg)].filter(Boolean).join(' · ');
   return `<div class="car ${it.fait ? 'fait' : ''}" style="${coul(it.rub)}">${coche(it.id, it.fait, it.rep ? d : '', it.titre)}<button class="x" data-a="fiche" data-id="${esc(it.id)}"><h3>${esc(it.titre)}</h3>${m ? `<small>${m}</small>` : ''}</button></div>`;
 }
 function carEv(e) {
@@ -319,9 +354,9 @@ const V = {
   },
   courses() {
     const L = listes('courses'), T = tous(x => x.k === 'course' && (x.liste || '') === filtre), R = [...Object.keys(RAYONS), 'Autres'];
-    const lig = x => `<div class="car ${x.fait ? 'fait' : ''}">${coche(x.id, x.fait, '', x.titre)}<button class="x" data-a="modif" data-id="${esc(x.id)}"><h3>${esc(x.titre)}</h3></button></div>`;
+    const lig = x => `<div class="car ${x.fait ? 'fait' : ''}">${coche(x.id, x.fait, '', x.titre)}<button class="x" data-a="modif" data-id="${esc(x.id)}"><h3>${esc(x.titre)}</h3></button><button class="qte" data-a="modif" data-id="${esc(x.id)}" aria-label="Quantité de ${esc(x.titre)}">${esc(qteTxt(x)) || '+ qté'}</button></div>`;
     const f = T.filter(x => x.fait);
-    return puces([['', 'Mes courses'], ...L.map(l => [l.id, (l.part ? '👥 ' : '') + esc(l.titre)]), ['+', '+ Liste']], filtre, 'filtre') + outilsListe() + vite('Ajouter un article') +
+    return puces([['', 'Mes courses'], ...L.map(l => [l.id, (l.part ? '👥 ' : '') + esc(l.titre)]), ['+', '+ Liste']], filtre, 'filtre') + outilsListe() + vite('Ex. 2 kg tomates, 1 L lait') +
       (T.length > f.length ? '' : vide(f.length ? 'Tout est dans le panier.' : 'La liste est vide. Ajoute un article, ou une recette entière depuis l\'onglet Recettes.')) +
       R.map(r => { const l = T.filter(x => !x.fait && (x.rayon || 'Autres') === r); return l.length ? `<h2>${r}</h2>${l.map(lig).join('')}` : ''; }).join('') +
       (f.length ? `<h2>Dans le panier</h2>${f.map(lig).join('')}<button class="bt cl" data-a="vider">Vider le panier</button>` : '');
@@ -337,8 +372,8 @@ const V = {
       return tete + `<div class="moisn"><button class="bt cl pt2" data-a="sem" data-v="-7" aria-label="Semaine précédente">‹</button><h2>Du ${jolie(l)} au ${jolie(plusJ(l, 6))}</h2><button class="bt cl pt2" data-a="sem" data-v="7" aria-label="Semaine suivante">›</button></div><div class="sem">${h}</div><p><button class="bt" data-a="semCourses" data-d="${l}">🛒 Mettre les ingrédients dans les courses</button></p>`;
     }
     const R = tous(x => x.k === 'recette').sort((a, b) => a.titre.localeCompare(b.titre));
-    return tete + `<form class="vite" data-f="recette"><input name="v" type="url" placeholder="Coller un lien Marmiton" aria-label="Lien de la recette"><button class="bt">Importer</button></form>` +
-      (R.length ? `<div class="rec">${R.map(r => `<button data-a="recette" data-id="${esc(r.id)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="ph">🍲</div>'}<div><h3>${esc(r.titre)}</h3><small class="pet">${+r.min ? esc(r.min) + ' min' : ''}</small></div></button>`).join('')}</div>` : vide('Colle le lien d\'une recette Marmiton, ou ajoute la tienne avec le bouton.'));
+    return tete + `<form class="vite" data-f="recette"><input name="v" type="search" placeholder="Chercher sur Marmiton, ou coller un lien" aria-label="Chercher une recette sur Marmiton ou coller un lien" enterkeyhint="search"><button class="bt">Chercher</button></form><p style="margin:-4px 0 14px"><a target="_blank" rel="noopener" href="https://www.marmiton.org/">Ouvrir Marmiton</a></p>` +
+      (R.length ? `<div class="rec">${R.map(r => `<button data-a="recette" data-id="${esc(r.id)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="ph">🍲</div>'}<div><h3>${esc(r.titre)}</h3><small class="pet">${+r.min ? esc(r.min) + ' min' : ''}</small></div></button>`).join('')}</div>` : vide('Cherche un plat ou un ingrédient, puis touche la recette pour la garder ici.'));
   },
   sante() {
     const A = auj(), R = tous(x => x.rub === 'sante' && x.k === 'rdv').map(x => ({ x, d: x.rep ? occ(x, A, plusJ(A, 400))[0] || x.d : x.d })).sort((a, b) => a.d.localeCompare(b.d)), M = tous(x => x.k === 'medoc'), P = tous(x => x.k === 'patho'), pr = prises(A);
@@ -352,8 +387,8 @@ const V = {
   reunions() {
     const R = tous(x => x.k === 'reunion').sort((a, b) => (b.d || '9').localeCompare(a.d || '9')), A = auj();
     const c = x => { const t = tous(y => y.src === x.id), n = t.filter(y => !y.fait).length; return carFiche(x, [x.d && rel(x.d), x.avec, t.length && (n ? n + ' à faire' : 'tout est fait')].filter(Boolean).map(esc).join(' · ') + (x.notes ? '<br>' + esc(x.notes.slice(0, 90)) : ''), heure(x.t)); };
-    const v = R.filter(x => !x.d || x.d >= A).reverse(), p = R.filter(x => x.d && x.d < A);
-    return R.length ? (v.length ? `<h2>À venir</h2>${v.map(c).join('')}` : '') + (p.length ? `<h2>Passées</h2>${p.map(c).join('')}` : '') : vide('Note ici tes réunions. Les choses à faire après iront toutes seules dans À faire.');
+    const N = R.filter(x => x.no).sort((a, b) => (b.nd || '').localeCompare(a.nd || '')), v = R.filter(x => !x.no && (!x.d || x.d >= A)).reverse(), p = R.filter(x => x.d && x.d < A);
+    return R.length ? (v.length ? `<h2>À venir</h2>${v.map(c).join('')}` : '') + (p.length ? `<h2>Passées</h2>${p.map(c).join('')}` : '') + (N.length ? `<h2>Mes pages Notion</h2>${N.map(c).join('')}` : '') : vide('Note ici tes réunions. Les choses à faire après iront toutes seules dans À faire.');
   },
   travail() {
     const A = auj(), G = (S.sansGoogle ? [] : evs(A, plusJ(A, 30)).filter(e => e.g !== undefined)).slice(0, 25), T = tous(x => x.rub === 'travail' && x.k === 'tache' && !x.fait).sort(parDate);
@@ -421,7 +456,7 @@ async function sync(force) {
     ids.forEach(i => { if (!S.m[i] || S.m[i].maj === maj[i]) delete S.sale[i]; });
     r.items.forEach(n => { const l = S.m[n.id]; if (l && l.maj >= n.maj) return; delete S.sale[n.id]; if (n.recalc && !n.sup) sauver(n, true); else S.m[n.id] = n; });
     S.rev = r.rev; if (r.google) { S.google = r.google; S.google0 = 1; }
-    S.der = Date.now(); S.errs = r.errs || []; etat = 'ok'; garder();
+    S.der = Date.now(); S.errs = r.errs || []; if (r.liens) S.liens = r.liens; etat = 'ok'; garder();
     if (r.reste || Object.keys(S.sale).length) encore = true;
   } catch (e) { etat = 'ko'; S.err = e.message === 'cle' ? 'Lien de connexion refusé. Rouvre ton lien personnel.' : navigator.onLine ? 'Synchronisation impossible pour le moment (' + e.message + ').' : 'Pas d\'internet. Tout est gardé et partira au retour du réseau.'; encore = false; }
   finally { enCours = false; }
@@ -440,15 +475,26 @@ function reglages() {
   fenetre('agenda', 'Réglages', `<h2 style="margin-top:0">Synchronisation</h2><p id="etat" style="white-space:pre-line">${esc(txtEtat())}</p>
     ${connecte() ? `<div class="rang"><button class="bt pt2" data-a="forcer">Synchroniser maintenant</button><button class="bt cl pt2" data-a="mail">M'envoyer mon lien par mail</button></div><p class="pet">Le lien sert à ajouter ton téléphone ou ton ordinateur. Il est personnel.</p>
     <div class="opt"><label><input type="checkbox" data-ck="google" ${S.sansGoogle ? '' : 'checked'}>Montrer mes autres rendez-vous Google</label></div>` : ''}
+    ${connecte() ? `<h2>Mes autres applis</h2>${Object.entries(SVC).map(([k, v]) => `<div class="car"><span class="x"><h3>${v.n}</h3><small>${S.liens?.[k] ? 'Connecté' : v.d}</small></span><button class="bt pt2 ${S.liens?.[k] ? 'cl' : ''}" data-a="${S.liens?.[k] ? 'delier' : 'lierVue'}" data-v="${k}">${S.liens?.[k] ? 'Déconnecter' : 'Connecter'}</button></div>`).join('')}` : ''}
     <h2>Récupérer mes données</h2><div class="rang"><button class="bt cl pt2" data-a="importer">Importer depuis une autre appli</button></div>
     <h2>Sauvegarde</h2><div class="rang"><button class="bt cl pt2" data-a="exporter">Télécharger une sauvegarde</button></div>
-    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 1</p>`);
+    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 2</p>`);
+}
+const SVC = {
+  todoist: { n: 'Todoist', d: 'Tes tâches, dans les deux sens', u: 'https://app.todoist.com/app/settings/integrations/developer', b: 'Ouvrir Todoist', e: ['Ouvre Todoist avec le bouton ci-dessous, sur l\'ordinateur de préférence.', 'Va dans Paramètres, puis Intégrations, puis l\'onglet Développeur.', 'Clique sur « Copier le token API » (Copy API token).', 'Reviens ici et colle-le.'] },
+  notion: { n: 'Notion', d: 'Tes pages, à lire dans Réunions', u: 'https://www.notion.so/developers/tokens', b: 'Ouvrir Notion', e: ['Ouvre Notion avec le bouton ci-dessous.', 'Clique sur « New token », écris Nany Bullet et coche « Notion API ».', 'Choisis la durée la plus longue. Sans choix, la clé dure un an.', 'Clique sur « Create token », copie la clé et colle-la ici.'] }
+};
+function lierVue(k) {
+  const v = SVC[k];
+  fenetre('agenda', 'Connecter ' + v.n, `<ol>${v.e.map(x => `<li style="margin-bottom:8px">${x}</li>`).join('')}</ol><p><a class="bt cl" data-a="lien" target="_blank" rel="noopener" href="${v.u}">${v.b}</a></p>
+    <form data-f="lier" data-id="${k}"><div class="ch"><label for="jt">Clé ${v.n}</label><input id="jt" name="v" type="password" autocomplete="off" spellcheck="false"></div><button class="bt">Connecter</button></form>
+    <p class="pet">Cette clé ouvre ton compte ${v.n} : ne l'envoie à personne. Elle est rangée dans ton compte Google.</p>`);
 }
 function importer() {
   fenetre('agenda', 'Importer', `<div class="ch"><label for="ou">Ranger dans</label><select id="ou"><option value="todo:tache">À faire</option><option value="courses:course">Courses</option><option value="quotidien:tache">Quotidien</option><option value="travail:tache">Travail</option></select></div>
     <div class="ch"><label for="col">Coller une liste (une ligne par élément)</label><textarea id="col" style="min-height:130px"></textarea></div>
     <div class="ch"><label for="fic">Ou choisir un fichier</label><input id="fic" type="file" multiple accept=".csv,.txt,.md,.ics,.vcf,.json"></div>
-    <p class="pet">Todoist et Notion : fichier CSV. Notes Notion : Markdown (.md), elles vont dans Réunions. Agendas : .ics. Contacts avec anniversaires : .vcf. Sauvegarde Nany Bullet : .json. Google Agenda et Google Tasks arrivent tout seuls.</p>`,
+    <p class="pet">Todoist et Notion se connectent directement dans Réglages. Sinon : fichier CSV. Notes Notion : Markdown (.md), elles vont dans Réunions. Agendas : .ics. Contacts avec anniversaires : .vcf. Sauvegarde Nany Bullet : .json. Google Agenda et Google Tasks arrivent tout seuls.</p>`,
     '<button class="bt" data-a="lireImport">Continuer</button>');
 }
 function csv(t) {
@@ -467,6 +513,7 @@ function analyser(nom, t, ou) {
   t = t.replace(/^\ufeff/, ''); const [rub, k] = ou.split(':'), ext = nom.split('.').pop().toLowerCase(), item = o => ({ id: uid(), rub, k, ...o });
   if (ext === 'json') { const j = JSON.parse(t); return Object.values(j.m || {}).filter(x => x && typeof x.id === 'string' && x.k && x.rub in RUB && !x.sup); }
   if (ext === 'md') { const l = t.split('\n'), i = l.findIndex(x => /^# /.test(x)); return [{ id: uid(), rub: 'reunions', k: 'reunion', titre: i < 0 ? nom.replace(/( [0-9a-f]{32})?\.md$/i, '') : l[i].slice(2).trim(), notes: l.filter((_, n) => n !== i).join('\n').trim() }]; }
+  const fini = o => k === 'course' ? { ...o, ...article(o.titre) } : o;
   const de = s => s.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1').trim();
   if (ext === 'ics') return t.replace(/\r?\n[ \t]/g, '').split('BEGIN:VEVENT').slice(1).map(b => {
     const g = n => { const m = b.match(new RegExp('^' + n + '(?:;[^:\\n]*)?:(.*)$', 'm')); return m ? de(m[1]) : ''; }, a = dateIcs(g('DTSTART')), f = dateIcs(g('DTEND')), r = g('RRULE');
@@ -481,9 +528,9 @@ function analyser(nom, t, ou) {
     const L = csv(t), H = L.shift().map(norm), col = (...n) => H.findIndex(h => n.some(x => h === x)); let c = col('content', 'name', 'nom', 'titre', 'title', 'task', 'tache'); if (c < 0) c = 0;
     const ty = col('type'), da = col('date', 'due', 'due date', 'echeance'), no = col('description', 'notes', 'note'), st = col('status', 'statut', 'fait', 'done');
     return L.filter(l => l[c] && (ty < 0 || H[c] !== 'content' || norm(l[ty]) === 'task')).map(l => { const d = (l[da] || '').match(/\d{4}-\d\d-\d\d/);
-      return item({ titre: l[c].trim(), d: d ? d[0] : '', notes: l[no] || '', fait: /^(yes|oui|done|termine|fait|true)$/.test(norm(l[st])), rayon: rayon(l[c]) }); });
+      return fini(item({ titre: l[c].trim(), d: d ? d[0] : '', notes: l[no] || '', fait: /^(yes|oui|done|termine|fait|true)$/.test(norm(l[st])) })); });
   }
-  return lignes(t).map(x => { const f = /^[-*]?\s*\[x\]/i.test(x); return x = x.replace(/^[-*•]?\s*(\[[ x]?\])?\s*/i, ''), x && item({ titre: x, fait: f, rayon: rayon(x) }); }).filter(Boolean);
+  return lignes(t).map(x => { const f = /^[-*]?\s*\[x\]/i.test(x); return x = x.replace(/^[-*•]?\s*(\[[ x]?\])?\s*/i, ''), x && fini(item({ titre: x, fait: f })); }).filter(Boolean);
 }
 let aImporter = [];
 
@@ -508,11 +555,35 @@ function choixRepas(d, m, id) {
     ${tous(x => x.k === 'recette').map(x => `<button class="car" data-a="metRepas" data-d="${d}" data-v="${m}" data-id="${esc(id)}" data-r="${esc(x.id)}"><span class="e">🍲</span><span class="x"><h3>${esc(x.titre)}</h3></span></button>`).join('')}`,
     r ? `${r.rec && S.m[r.rec] ? `<button class="bt" data-a="recette" data-id="${esc(r.rec)}">Voir la recette</button>` : ''}<button class="bt sup" data-a="suppr" data-id="${esc(id)}">Retirer ce repas</button>` : '');
 }
+const lienMarmiton = q => 'https://www.marmiton.org/recettes/recherche.aspx?aqt=' + encodeURIComponent(q);
+async function importRecette(u) {
+  u = u.replace(/^http:/, 'https:'); const net = x => (x || '').split(/[?#]/)[0], deja = tous(x => x.k === 'recette' && net(x.url) === net(u))[0];
+  if (deja) return ficheRecette(deja.id);
+  if (!connecte()) return toast('L\'import de recettes marche une fois l\'appli connectée à Google.');
+  fenetre('recettes', 'Recette', '<p>Lecture de la recette…</p>');
+  try { const { r } = await appel(S.conn.id, { a: 'recette', cle: S.conn.cle, url: u }); const id = uid(); sauver({ id, k: 'recette', rub: 'recettes', ...r, ingr: r.ingr.join('\n'), etapes: r.etapes.join('\n') }); ficheRecette(id); toast('Recette gardée dans Mes recettes'); }
+  catch (x) { fermer(); toast('Recette illisible. Tu peux la recopier avec + Ajouter.'); }
+}
+async function chercheMarmiton(q) {
+  const pied = `<a class="bt cl" target="_blank" rel="noopener" href="${esc(lienMarmiton(q))}">Voir sur Marmiton</a>`, t = 'Marmiton : ' + q;
+  if (!connecte()) return fenetre('recettes', t, '<p>La recherche dans l\'appli marche une fois connectée à Google. En attendant, ouvre les résultats sur Marmiton.</p>', pied);
+  fenetre('recettes', t, '<p>Recherche…</p>', pied);
+  try {
+    const { l } = await appel(S.conn.id, { a: 'marmiton', cle: S.conn.cle, q });
+    fenetre('recettes', t, l.length ? `<p class="pet">Touche une recette pour la garder dans Nany Bullet.</p><div class="rec">${l.map(r => `<button data-a="prendre" data-v="${esc(r.url)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : '<div class="ph">🍲</div>'}<div><h3>${esc(r.titre)}</h3></div></button>`).join('')}</div>` : vide('Aucune recette trouvée. Essaie avec un seul mot.'), pied);
+  } catch (e) { fenetre('recettes', t, '<p>La recherche n\'a pas marché. Tu peux ouvrir les résultats sur Marmiton.</p>', pied); }
+}
 const metRepas = (d, m, id, titre, rec) => { sauver({ ...(S.m[id] || { id: uid(), k: 'repas', rub: 'recettes' }), d, moment: m, titre, rec }); fermer(); };
 function versCourses(L) {
-  const deja = new Set(tous(x => x.k === 'course' && !x.fait && !x.liste).map(x => norm(x.titre))); let n = 0;
-  L.forEach(t => { if (deja.has(norm(t))) return; deja.add(norm(t)); n++; sauver({ id: uid(), k: 'course', rub: 'courses', titre: t, rayon: rayon(t), liste: '' }, true); });
-  garder(); dessiner(); planifier(); toast(n ? n + (n > 1 ? ' articles ajoutés' : ' article ajouté') + ' aux courses' : 'Tout était déjà dans les courses');
+  let n = 0;
+  L.forEach(t => {
+    const a = article(t), m = tous(x => x.k === 'course' && !x.fait && !x.liste && memeNom(x.titre) === memeNom(a.titre));
+    if (m.length && !a.qte) return;
+    n++;
+    for (const x of m) { const s = nombre(x.qte) ? additionne(x, a) : { qte: a.qte, unite: a.unite }; if (s) return sauver({ ...S.m[x.id], ...s }, true); }
+    sauver({ id: uid(), k: 'course', rub: 'courses', ...a, liste: '' }, true);
+  });
+  garder(); dessiner(); planifier(); toast(n ? n + (n > 1 ? ' ingrédients ajoutés' : ' ingrédient ajouté') + ' aux courses, quantités additionnées' : 'Tout était déjà dans les courses');
 }
 async function copier(t) { try { await navigator.clipboard.writeText(t); toast('Lien copié'); } catch (e) { toast('Copie impossible, sélectionne le lien.'); } }
 
@@ -522,7 +593,7 @@ const A = {
   sem: e => { jour = plusJ(jour, +e.v); mois = jour.slice(0, 7); dessiner(); }, sous: e => { sous = e.v; dessiner(); },
   filtre: e => { if (e.v === '+') return nomListe(); filtre = e.v; dessiner(); },
   ajouter: ajouterMenu, nouveau: e => nouveau(e.v), enregistrer, fiche: e => fiche(e.id), recette: e => ficheRecette(e.id),
-  gfiche: e => { const g = S.google[e.n]; fenetre('agenda', g.s, `<div class="inf"><b>Quand</b>${jolie(g.d, 1)}${g.t ? ', ' + heure(g.t) + ' à ' + heure(g.fin) : g.df > g.d ? ' au ' + jolie(g.df, 1) : ''}</div>${g.l ? `<div class="inf"><b>Lieu</b>${esc(g.l)}</div>` : ''}<div class="inf"><b>Agenda</b>${esc(g.c)}</div>`, /^https:\/\//.test(g.u || '') ? `<a class="bt" target="_blank" rel="noopener" href="${esc(g.u)}">Modifier dans Google Agenda</a>` : ''); },
+  prendre: e => importRecette(e.v), gfiche: e => { const g = S.google[e.n]; fenetre('agenda', g.s, `<div class="inf"><b>Quand</b>${jolie(g.d, 1)}${g.t ? ', ' + heure(g.t) + ' à ' + heure(g.fin) : g.df > g.d ? ' au ' + jolie(g.df, 1) : ''}</div>${g.l ? `<div class="inf"><b>Lieu</b>${esc(g.l)}</div>` : ''}<div class="inf"><b>Agenda</b>${esc(g.c)}</div>`, /^https:\/\//.test(g.u || '') ? `<a class="bt" target="_blank" rel="noopener" href="${esc(g.u)}">Modifier dans Google Agenda</a>` : ''); },
   modif: e => { const it = S.m[e.id]; formulaire(it.rub + ':' + it.k, it); }, suppr: e => { fermer(); supprimer(e.id); },
   coche: e => { const it = S.m[e.id], av = { fait: it.fait, faits: it.faits };
     if (e.d) { const f = it.faits || []; change(e.id, { faits: f.includes(e.d) ? f.filter(x => x !== e.d) : [...f, e.d].slice(-60) }); } else change(e.id, { fait: !it.fait });
@@ -547,7 +618,9 @@ const A = {
   },
   envoyer: e => navigator.share({ title: 'Nany Bullet', text: 'Notre liste partagée', url: e.v }).catch(() => {}), copier: e => copier(e.v), finPartage: () => { change(filtre, { part: '' }); fermer(); toast('Partage arrêté : le lien ne marche plus.'); },
   chercher: () => { fenetre(vue, 'Rechercher', '<input id="q" type="search" placeholder="Un mot, un nom, un lieu…" aria-label="Rechercher"><div id="res"></div>'); $('#q').focus(); },
-  reglages, importer, forcer: () => { sync(true); rafEtat(); }, mail: async () => { toast('Envoi…'); try { await appel(S.conn.id, { a: 'mail', cle: S.conn.cle }); toast('Mail envoyé, regarde ta boîte Gmail.'); } catch (e) { toast('Le mail n\'est pas parti.'); } },
+  reglages, importer, lien: () => {}, lierVue: e => lierVue(e.v),
+  delier: async e => { try { S.liens = (await appel(S.conn.id, { a: 'lier', cle: S.conn.cle, svc: e.v, jeton: '' })).liens; garder(); reglages(); toast('Déconnecté. Ce qui est déjà là reste dans Nany Bullet.'); } catch (x) { toast('Impossible pour le moment.'); } },
+  forcer: () => { sync(true); rafEtat(); }, mail: async () => { toast('Envoi…'); try { await appel(S.conn.id, { a: 'mail', cle: S.conn.cle }); toast('Mail envoyé, regarde ta boîte Gmail.'); } catch (e) { toast('Le mail n\'est pas parti.'); } },
   exporter: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ m: S.m })], { type: 'application/json' })); a.download = 'nany-bullet-' + auj() + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   lireImport: async () => {
     const ou = $('#ou').value; aImporter = analyser('liste.txt', $('#col').value, ou); const pb = [];
@@ -564,19 +637,22 @@ const A = {
     S.conn = { id, cle }; S.rev = 0; S.google0 = 0; Object.keys(S.m).forEach(i => { S.sale[i] = 1; }); garder(); fermer(); dessiner(); sync(true); toast('Connexion en cours…'); navigator.storage?.persist?.(); },
   pcoche: e => majPartage({ id: e.id, fait: !partage.items.find(x => x.id === e.id).fait })
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { e.preventDefault(); if (b.tagName === 'A') return window.open(b.href); A[b.dataset.a](b.dataset, b); } else if (e.target.id === 'dlg' && !$('#fm')) fermer(); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { if (b.tagName === 'A') return; e.preventDefault(); A[b.dataset.a](b.dataset, b); } else if (e.target.id === 'dlg' && !$('#fm')) fermer(); });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, v = f.elements.v?.value.trim(); if (f.id === 'fm') return enregistrer(); if (!v) return;
   const t = f.dataset.f;
-  if (t === 'vite') { f.elements.v.value = ''; const l = S.m[filtre] ? filtre : ''; sauver(vue === 'courses' ? { id: uid(), k: 'course', rub: 'courses', titre: v, rayon: rayon(v), liste: l } : { id: uid(), k: 'tache', rub: 'todo', titre: v, liste: l }); $('.vite input')?.focus(); }
+  if (t === 'vite') { f.elements.v.value = ''; const l = S.m[filtre] ? filtre : ''; sauver(vue === 'courses' ? { id: uid(), k: 'course', rub: 'courses', ...article(v), liste: l } : { id: uid(), k: 'tache', rub: 'todo', titre: v, liste: l }); $('.vite input')?.focus(); }
   if (t === 'liste') { const id = f.dataset.id || uid(); fermer(); filtre = id; sauver({ ...(S.m[id] || { id, k: 'liste', rub: vue }), titre: v }); }
   if (t === 'repas') metRepas(f.dataset.d, f.dataset.m, f.dataset.id, v, '');
-  if (t === 'partage') { f.elements.v.value = ''; majPartage({ id: uid(), titre: v, rayon: rayon(v), fait: false }); }
+  if (t === 'partage') { f.elements.v.value = ''; majPartage({ id: uid(), ...(partage.rub === 'courses' ? article(v) : { titre: v }), fait: false }); }
+  if (t === 'lier') {
+    const b = f.querySelector('button'), k = f.dataset.id; b.disabled = true; b.textContent = 'Vérification…';
+    try { S.liens = (await appel(S.conn.id, { a: 'lier', cle: S.conn.cle, svc: k, jeton: v })).liens; garder(); fermer(); toast(SVC[k].n + ' est connecté, tout arrive.'); sync(true); }
+    catch (x) { b.disabled = false; b.textContent = 'Connecter'; toast(/clé/.test(x.message) ? 'Clé refusée. Copie-la de nouveau en entier.' : 'Connexion impossible pour le moment.'); }
+    return;
+  }
   if (t === 'recette') {
-    if (!connecte()) return toast('L\'import de recettes marche une fois l\'appli connectée à Google.');
-    const u = (v.match(/https?:\/\/\S+/) || [v])[0].replace(/^http:/, 'https:'), b = f.querySelector('button'); b.disabled = true; b.textContent = 'Lecture…';
-    try { const { r } = await appel(S.conn.id, { a: 'recette', cle: S.conn.cle, url: u }); const id = uid(); sauver({ id, k: 'recette', rub: 'recettes', ...r, ingr: r.ingr.join('\n'), etapes: r.etapes.join('\n') }); ficheRecette(id); }
-    catch (x) { toast('Recette illisible. Tu peux la recopier avec + Ajouter.'); dessiner(); }
+    const u = v.match(/https?:\/\/\S+/); u ? importRecette(u[0]) : chercheMarmiton(v);
   }
 });
 document.addEventListener('change', e => {
@@ -598,7 +674,7 @@ async function majPartage(x) {
   try { Object.assign(partage, await appel(partage.id, { a: 'p_maj', tok: partage.tok, item: x }), { pb: '' }); } catch (e) { partage.pb = 'La modification n\'est pas partie. Réessaie.'; } dessinerPartage();
 }
 function dessinerPartage() {
-  const p = partage, foc = document.activeElement?.name === 'v' ? document.activeElement.value : null, r = RUB[p.rub] || RUB.courses, c = x => `<div class="car ${x.fait ? 'fait' : ''}"><button class="ck" role="checkbox" aria-checked="${!!x.fait}" aria-label="${esc(x.titre)}" data-a="pcoche" data-id="${esc(x.id)}">${x.fait ? '✓' : ''}</button><div class="x"><h3>${esc(x.titre)}</h3></div></div>`;
+  const p = partage, foc = document.activeElement?.name === 'v' ? document.activeElement.value : null, r = RUB[p.rub] || RUB.courses, c = x => `<div class="car ${x.fait ? 'fait' : ''}"><button class="ck" role="checkbox" aria-checked="${!!x.fait}" aria-label="${esc(x.titre)}" data-a="pcoche" data-id="${esc(x.id)}">${x.fait ? '✓' : ''}</button><div class="x"><h3>${esc(x.titre)}</h3></div>${qteTxt(x) ? `<span class="qte">${esc(qteTxt(x))}</span>` : ''}</div>`;
   $('#app').innerHTML = `<main class="page" style="${coul(p.rub || 'courses')}"><header class="tete"><h1>${r.i} ${esc(p.titre || 'Liste partagée')}</h1></header><div class="corps"><div class="etroit">${p.pb ? `<div class="bande">${esc(p.pb)}</div>` : ''}${p.titre ? `<form class="vite" data-f="partage"><input name="v" placeholder="Ajouter" aria-label="Ajouter" autocomplete="off"><button class="bt">Ajouter</button></form>${p.items.filter(x => !x.fait).map(c).join('')}${p.items.some(x => x.fait) ? `<h2>Fait</h2>${p.items.filter(x => x.fait).map(c).join('')}` : ''}` : p.pb ? '' : 'Chargement…'}</div></div></main>`;
   if (foc !== null && $('.vite input')) { $('.vite input').value = foc; $('.vite input').focus(); }
 }
@@ -616,7 +692,7 @@ function exemples() {
   m('sorties', 'rdv', { titre: 'Cinéma', sous: 'Sortie', d: j(4), t: '20:30', avec: 'Julie', rappels: [120] }); m('sorties', 'rdv', { titre: 'Repas chez les voisins', sous: 'Invitation', d: j(15), t: '12:00', reponse: 'attente', apporter: 'Un dessert' });
   const q = m('recettes', 'recette', { titre: 'Quiche aux poireaux', pers: '4', min: 50, ingr: '1 pâte brisée\n3 poireaux\n3 oeufs\n20 cl de crème\n100 g de gruyère', etapes: 'Faire fondre les poireaux.\nMélanger les oeufs, la crème et le gruyère.\nCuire 35 minutes à 180 °C.' });
   m('recettes', 'recette', { titre: 'Curry de lentilles', pers: '4', min: 35, ingr: '250 g de lentilles corail\n1 oignon\n40 cl de lait de coco\n1 cuillère de curry', etapes: 'Faire revenir l\'oignon.\nAjouter le reste et cuire 25 minutes.' });
-  m('recettes', 'repas', { titre: 'Quiche aux poireaux', rec: q, d: a, moment: 'Soir' }); ['Tomates', 'Lait', 'Baguette', 'Lessive', 'Poulet'].forEach(t => m('courses', 'course', { titre: t, rayon: rayon(t), liste: '' }));
+  m('recettes', 'repas', { titre: 'Quiche aux poireaux', rec: q, d: a, moment: 'Soir' }); ['1 kg tomates', '2 L lait', 'Baguette', 'Lessive', '800 g poulet', '6 oeufs'].forEach(t => m('courses', 'course', { ...article(t), liste: '' }));
   m('courses', 'liste', { titre: 'Pharmacie' }); m('todo', 'liste', { titre: 'Vacances' }); garder();
 }
 
@@ -627,6 +703,8 @@ function demarrer() {
   if (p) { partage = { id: p[1], tok: p[2], items: [] }; history.replaceState(null, '', h); dessinerPartage(); chargerPartage(); return; }
   partage = null; dessiner();
   if (c) { if (!(S.conn && S.conn.id === c[1] && S.conn.cle === c[2])) fenetre('agenda', 'Connecter cet appareil ?', `<p>Nany Bullet va se synchroniser avec le compte Google lié à ce lien.</p><p class="pet">Continue seulement si c'est ton lien personnel, reçu de toi-même.${tous().length && !demo ? ' Les données déjà notées ici y seront envoyées.' : ''}</p>`, `<button class="bt" data-a="connecter" data-v="${c[1]}.${c[2]}">Connecter</button><button class="bt cl" data-a="fermer">Annuler</button>`); }
+  const q = new URLSearchParams(location.search), u = [q.get('url'), q.get('text')].join(' ').match(/https?:\/\/\S+/);
+  if (u) { history.replaceState(null, '', location.pathname); if (S.conn || S.local || demo) { vue = 'recettes'; dessiner(); importRecette(u[0]); } }
   planifier(100);
 }
 window.addEventListener('hashchange', demarrer);
