@@ -134,3 +134,6 @@ dialog::backdrop{background:#2b244088}
 .fph label{border:2px dashed var(--c);color:var(--f);display:grid;place-content:center;text-align:center;font-weight:600;font-size:.92rem;cursor:pointer;padding:4px}.fph label b{font-size:1.8rem;font-weight:400}
 .fph input{position:absolute;opacity:0;width:1px;height:1px}.fph label:has(+input:focus-visible){outline:3px solid var(--f);outline-offset:2px}
 .fph button{position:absolute;right:5px;top:5px;width:40px;height:40px;border-radius:12px;background:#2b2440d9;color:#fff}
+.grille a{background:var(--c);color:var(--i);border-radius:16px;padding:14px 10px;font:600 1rem Fredoka,system-ui;min-height:84px;text-align:center;text-decoration:none}
+.cache{position:absolute;opacity:0;width:1px!important;height:1px;min-height:0!important;padding:0!important}label.bt:has(+.cache:focus-visible){outline:3px solid var(--f);outline-offset:2px}
+.maj li{margin-bottom:14px}.maj .bt{margin-bottom:6px}

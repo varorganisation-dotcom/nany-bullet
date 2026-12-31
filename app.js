@@ -10,7 +10,8 @@ const RUB = {
   travail:   { n: 'Travail',    i: '💼', c: '#3D5A80', f: '#2C4463', t: '#fff', g: '8' },
   quotidien: { n: 'Quotidien',  i: '🏠', c: '#FFD02E', f: '#6E5600', t: '#2B2440', g: '5' },
   anniv:     { n: 'Anniversaires', i: '🎂', c: '#A836B8', f: '#83248F', t: '#fff', g: '3' },
-  sorties:   { n: 'Sorties',    i: '🎉', c: '#2CC4CF', f: '#0B6470', t: '#2B2440', g: '7' }
+  sorties:   { n: 'Sorties',    i: '🎉', c: '#2CC4CF', f: '#0B6470', t: '#2B2440', g: '7' },
+  documents: { n: 'Documents',  i: '📁', c: '#80583A', f: '#5F3F27', t: '#fff' }
 };
 const REPS = { '': 'Une seule fois', day: 'Tous les jours', wd: 'Du lundi au vendredi', week: 'Toutes les semaines', '2week': 'Toutes les 2 semaines', month: 'Tous les mois', year: 'Tous les ans' };
 const RR = { day: 'FREQ=DAILY', wd: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', week: 'FREQ=WEEKLY', '2week': 'FREQ=WEEKLY;INTERVAL=2', month: 'FREQ=MONTHLY', year: 'FREQ=YEARLY' };
@@ -293,7 +294,7 @@ function fiche(id) {
     if (it.k !== 'anniv' && it.d && !it.rep && !it.recTd) h += `<h2>Changer la date</h2><div class="opt"><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="1">Au lendemain</button><button class="bt cl pt2" data-a="decale" data-id="${esc(id)}" data-v="7">Une semaine plus tard</button></div>`;
   }
   fenetre(it.rub, icoDe(it) + ' ' + it.titre, h || '<p class="pet">Pas de détail.</p>',
-    `${it.no ? (/^https:\/\//.test(it.url || '') ? `<a class="bt" data-a="lien" target="_blank" rel="noopener" href="${esc(it.url)}">Ouvrir dans Notion</a>` : '') : `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button>`}${it.k === 'medoc' ? `<button class="bt cl" data-a="arret" data-id="${esc(id)}">${it.arret ? 'Reprendre' : 'Arrêter le traitement'}</button>` : ''}<button class="bt sup" data-a="suppr" data-id="${esc(id)}">${it.no ? 'Masquer' : 'Supprimer'}</button>`);
+    `${it.no ? (/^https:\/\//.test(it.url || '') ? `<a class="bt" data-a="lien" target="_blank" rel="noopener" href="${esc(it.url)}">Ouvrir dans Notion</a>` : '') : `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button>`}${it.k === 'reunion' && !it.no && (it.cr || it.notes || it.trans) ? `<button class="bt cl" data-a="versDrive" data-id="${esc(id)}">Enregistrer dans Drive</button>` : ''}${it.k === 'medoc' ? `<button class="bt cl" data-a="arret" data-id="${esc(id)}">${it.arret ? 'Reprendre' : 'Arrêter le traitement'}</button>` : ''}<button class="bt sup" data-a="suppr" data-id="${esc(id)}">${it.no ? 'Masquer' : 'Supprimer'}</button>`);
 }
 function ficheRecette(id) {
   const r = S.m[id];
@@ -303,7 +304,7 @@ function ficheRecette(id) {
     ${lignes(r.ingr).length ? `<p class="pet">Décoche ce que tu as déjà.</p><button class="bt" data-a="versCourses">🛒 Ajouter aux courses</button>` : ''}
     <h2>Préparation</h2><ol>${lignes(r.etapes).map(x => `<li style="margin-bottom:8px">${esc(x)}</li>`).join('')}</ol>${r.notes ? `<div class="inf"><b>Notes</b>${esc(r.notes)}</div>` : ''}
     ${/^https?:/.test(r.url || '') ? `<p><a target="_blank" rel="noopener" href="${esc(r.url)}">Voir la recette d'origine</a></p>` : ''}`,
-    `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button><button class="bt sup" data-a="suppr" data-id="${esc(id)}">Supprimer</button>`);
+    `<button class="bt" data-a="modif" data-id="${esc(id)}">Modifier</button><button class="bt cl" data-a="versDrive" data-id="${esc(id)}">Enregistrer dans Drive</button><button class="bt sup" data-a="suppr" data-id="${esc(id)}">Supprimer</button>`);
 }
 
 /* ---------- Morceaux d'écran ---------- */
@@ -411,6 +412,7 @@ const V = {
     const c = x => carFiche(x, [x.sous, x.d && rel(x.d), x.avec && 'avec ' + x.avec, r[x.reponse]].filter(Boolean).map(esc).join(' · '), heure(x.t)), p = T.filter(x => x.d && x.d < A).reverse();
     return (T.filter(x => !x.d || x.d >= A).map(c).join('') || vide('Aucune sortie prévue pour l\'instant.')) + (p.length ? `<h2>Passées</h2>${p.map(c).join('')}` : '');
   }
+  ,documents: docsEcran
 };
 const vite = p => filtre === '+' ? '' : `<form class="vite" data-f="vite"><input name="v" placeholder="${p}" aria-label="${p}" autocomplete="off" enterkeyhint="done"><button class="bt">Ajouter</button></form>`;
 function outilsListe() {
@@ -478,9 +480,9 @@ function reglages() {
     ${connecte() ? `<div class="rang"><button class="bt pt2" data-a="forcer">Synchroniser maintenant</button><button class="bt cl pt2" data-a="mail">M'envoyer mon lien par mail</button></div><p class="pet">Le lien sert à ajouter ton téléphone ou ton ordinateur. Il est personnel.</p>
     <div class="opt"><label><input type="checkbox" data-ck="google" ${S.sansGoogle ? '' : 'checked'}>Montrer mes autres rendez-vous Google</label></div>` : ''}
     ${connecte() ? `<h2>Mes autres applis</h2>${Object.entries(SVC).map(([k, v]) => `<div class="car"><span class="x"><h3>${v.n}</h3><small>${S.liens?.[k] ? 'Connecté' : v.d}</small></span><button class="bt pt2 ${S.liens?.[k] ? 'cl' : ''}" data-a="${S.liens?.[k] ? 'delier' : 'lierVue'}" data-v="${k}">${S.liens?.[k] ? 'Déconnecter' : 'Connecter'}</button></div>`).join('')}` : ''}
-    <h2>Récupérer mes données</h2><div class="rang"><button class="bt cl pt2" data-a="importer">Importer depuis une autre appli</button></div>
+    <h2>Récupérer mes données</h2><div class="rang"><button class="bt cl pt2" data-a="importer">Importer depuis une autre appli</button><button class="bt cl pt2" data-a="capVue">📷 Depuis des captures d'écran</button></div>${connecte() && S.der && !moteurOk() ? '<h2>Mise à jour</h2>' + majBande('Une mise à jour du moteur est disponible : elle ajoute tes documents Google et l\'enregistrement dans ton Drive.') : ''}
     <h2>Sauvegarde</h2><div class="rang"><button class="bt cl pt2" data-a="exporter">Télécharger une sauvegarde</button></div>
-    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 4</p>`);
+    ${connecte() ? '<h2>Cet appareil</h2><div class="rang"><button class="bt sup pt2" data-a="deconnecter">Déconnecter et effacer cet appareil</button></div>' : ''}<p class="pet">Nany Bullet, version 5</p>`);
 }
 const SVC = {
   gemini: { n: 'Gemini', d: 'Réunions, ordonnances et idées de recettes', u: 'https://aistudio.google.com/apikey', b: 'Ouvrir Google AI Studio', e: ['Ouvre Google AI Studio avec le bouton ci-dessous, avec ton compte Gmail.', 'Accepte les conditions si on te le demande.', 'Clique sur « Créer une clé API » (Create API key), puis copie-la.', 'Reviens ici et colle-la. N\'ajoute pas de carte bancaire : la version gratuite suffit pour commencer.'] },
@@ -539,6 +541,7 @@ let aImporter = [];
 
 /* ---------- Actions ---------- */
 function ajouterMenu() {
+  if (vue === 'documents') return docNouveau();
   const dv = { agenda: Object.keys(FORM), sante: ['sante:rdv', 'sante:medoc', 'sante:patho'], travail: ['travail:rdv', 'travail:tache'], reunions: ['reunions:reunion'], todo: ['todo:tache'], courses: ['courses:course'], recettes: ['recettes:recette'], quotidien: ['quotidien:tache'], anniv: ['anniv:anniv'], sorties: ['sorties:rdv'] }[vue];
   if (dv.length === 1) return nouveau(dv[0]);
   fenetre(vue, 'Que veux-tu ajouter ?', `<div class="grille">${dv.map(k => `<button style="${coul(k.split(':')[0])}" data-a="nouveau" data-v="${k}"><b>${FORM[k].i}</b>${FORM[k].n}</button>`).join('')}</div>`);
@@ -591,7 +594,7 @@ function versCourses(L) {
 async function copier(t) { try { await navigator.clipboard.writeText(t); toast('Lien copié'); } catch (e) { toast('Copie impossible, sélectionne le lien.'); } }
 
 const A = {
-  ...ARec, ...AOrdo, ...AFrigo,
+  ...ARec, ...AOrdo, ...AFrigo, ...ADocs,
   vue: e => { vue = e.v; filtre = ''; dessiner(); }, fermer, annuler: () => { const f = annule; annule = null; $('#toast').innerHTML = ''; f && f(); },
   jour: e => { jour = e.v; mois = jour.slice(0, 7); dessiner(); }, mois: e => { const [y, m] = mois.split('-').map(Number), d = new Date(y, m - 1 + +e.v, 1, 12); mois = ymd(d).slice(0, 7); jour = mois === auj().slice(0, 7) ? auj() : ymd(d); dessiner(); },
   sem: e => { jour = plusJ(jour, +e.v); mois = jour.slice(0, 7); dessiner(); }, sous: e => { sous = e.v; dessiner(); },
@@ -629,8 +632,10 @@ const A = {
   lireImport: async () => {
     const ou = $('#ou').value; aImporter = analyser('liste.txt', $('#col').value, ou); const pb = [];
     for (const f of $('#fic').files) try { aImporter.push(...analyser(f.name, await f.text(), ou)); } catch (e) { pb.push(f.name); }
+    const tot = aImporter.length; aImporter = aImporter.filter(x => S.m[x.id] || !/^(rdv|anniv)$/.test(x.k) || !dejaLa(x)); const la = tot - aImporter.length;
+    if (la && !aImporter.length) return toast('Tout est déjà dans ton agenda.');
     if (!aImporter.length) return toast(pb.length ? 'Fichier illisible : ' + pb.join(', ') : 'Rien à importer.');
-    fenetre('agenda', aImporter.length + ' éléments trouvés', (pb.length ? `<p class="retard">Illisible : ${esc(pb.join(', '))}</p>` : '') + `<ul>${aImporter.slice(0, 40).map(x => `<li>${esc(x.titre)}${x.d ? ' <small class="pet" style="display:inline">' + esc(x.d) + '</small>' : ''}</li>`).join('')}</ul>${aImporter.length > 40 ? `<p>et ${aImporter.length - 40} autres</p>` : ''}`, '<button class="bt" data-a="okImport">Importer</button><button class="bt cl" data-a="importer">Retour</button>');
+    fenetre('agenda', aImporter.length + (aImporter.length > 1 ? ' éléments trouvés' : ' élément trouvé'), (pb.length ? `<p class="retard">Illisible : ${esc(pb.join(', '))}</p>` : '') + (la ? `<p class="pet">${la} déjà dans ton agenda, laissés de côté.</p>` : '') + `<ul>${aImporter.slice(0, 40).map(x => `<li>${esc(x.titre)}${x.d ? ' <small class="pet" style="display:inline">' + esc(x.d) + '</small>' : ''}</li>`).join('')}</ul>${aImporter.length > 40 ? `<p>et ${aImporter.length - 40} autres</p>` : ''}`, '<button class="bt" data-a="okImport">Importer</button><button class="bt cl" data-a="importer">Retour</button>');
   },
   okImport: () => { const n = aImporter.length; aImporter.forEach(x => sauver({ ...x, maj: Math.max(x.maj || 0, S.m[x.id]?.maj || 0) }, true)); aImporter = []; garder(); fermer(); dessiner(); planifier(); toast(n + ' éléments importés'); },
   demo: () => { demo = true; localStorage.nbDemo = '1'; localStorage.removeItem('nbDemoData'); S = lire(); exemples(); vue = 'agenda'; dessiner(); },
@@ -649,6 +654,8 @@ document.addEventListener('submit', async e => {
   if (t === 'liste') { const id = f.dataset.id || uid(); fermer(); filtre = id; sauver({ ...(S.m[id] || { id, k: 'liste', rub: vue }), titre: v }); }
   if (t === 'repas') metRepas(f.dataset.d, f.dataset.m, f.dataset.id, v, '');
   if (t === 'partage') { f.elements.v.value = ''; majPartage({ id: uid(), ...(partage.rub === 'courses' ? article(v) : { titre: v }), fait: false }); }
+  if (t === 'docCree') return docCree(f, v);
+  if (t === 'docs') { docs.q = v; docs.l = null; docs.le = 0; dessiner(); return docsLire(true); }
   if (t === 'frigo') return frigoPlus(v);
   if (t === 'rec') return recDemarre(f);
   if (t === 'recNom') return renommer(f.dataset.id, f.dataset.v, v);

@@ -1,0 +1,574 @@
+/**
+ * NANY BULLET - moteur personnel.
+ * Tourne dans le compte Google de la personne qui utilise l'appli.
+ * Données : feuille DONNEES de ce classeur. Personne d'autre n'y a accès.
+ * Colonnes : id | rev | ids Google | date Google | json (morceaux de 45 000 caractères)
+ */
+var APPLI = 'https://varorganisation-dotcom.github.io/nany-bullet/';
+var TZ = 'Europe/Paris';
+var NCOL = 10, MORCEAU = 45000, MAX_ENVOIS = 20;
+
+/* Première fonction du fichier : « Exécuter » demande les autorisations de Google après une mise à jour. */
+function autoriser() {
+  Drive.About.get({ fields: 'user' });
+  Logger.log('Autorisation accordée. Continue avec Déployer > Gérer les déploiements.');
+}
+function props_() { return PropertiesService.getScriptProperties(); }
+
+function cle_() {
+  var c = props_().getProperty('CLE');
+  if (!c) {
+    c = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props_().setProperty('CLE', c);
+  }
+  return c;
+}
+
+/* ---------- Menu du classeur ---------- */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('🌈 Nany Bullet')
+    .addItem('Réafficher mon lien pendant 15 minutes', 'rouvrir')
+    .addToUi();
+}
+function rouvrir() {
+  props_().setProperty('OUVERT', String(Date.now() + 15 * 60000));
+  SpreadsheetApp.getUi().alert('C\'est fait. Ouvre l\'adresse de ton application Web (Extensions > Apps Script > Déployer > Gérer les déploiements) dans les 15 minutes.');
+}
+
+/* ---------- Page d'accueil : donne le lien de connexion une seule fois ---------- */
+function ouvert_() {
+  return !props_().getProperty('CONNECTE') || Number(props_().getProperty('OUVERT') || 0) > Date.now();
+}
+function idDeploiement_() {
+  var m = String(ScriptApp.getService().getUrl()).match(/\/s\/([\w-]+)\//);
+  return m ? m[1] : '';
+}
+function lien_() { return APPLI + '#c=' + idDeploiement_() + '.' + cle_(); }
+
+function doGet() {
+  var corps;
+  if (ouvert_()) {
+    corps = '<h1>🌈 C\'est presque fini !</h1>' +
+      '<p><a class="b" target="_blank" href="' + lien_() + '">Ouvrir Nany Bullet sur cet appareil</a></p>' +
+      '<p><button class="b v" id="m">M\'envoyer le lien par mail pour mon téléphone</button></p>' +
+      '<p id="r"></p><p><small>Ce lien est personnel, ne le transmets à personne.</small></p>' +
+      '<script>document.getElementById("m").onclick=function(){var r=document.getElementById("r");r.textContent="Envoi…";' +
+      'google.script.run.withSuccessHandler(function(){r.textContent="Mail envoyé. Ouvre-le sur ton téléphone."})' +
+      '.withFailureHandler(function(e){r.textContent="Le mail n\'est pas parti : "+e.message}).mailInstallation()}</script>';
+  } else {
+    corps = '<h1>🌈 Nany Bullet</h1><p>Le moteur fonctionne. Pour ajouter un appareil, ouvre l\'appli déjà connectée, puis Réglages.</p>';
+  }
+  return HtmlService.createHtmlOutput('<style>body{font:18px system-ui;max-width:520px;margin:40px auto;padding:0 20px;color:#2b2440}' +
+    '.b{display:inline-block;background:#6C4BD8;color:#fff;border:0;border-radius:14px;padding:16px 20px;font:600 17px system-ui;text-decoration:none;cursor:pointer}.v{background:#B8266A}</style>' + corps)
+    .setTitle('Nany Bullet').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+function mailInstallation() {
+  if (!ouvert_()) throw new Error('Lien fermé');
+  envoyerLien_();
+}
+function envoyerLien_() {
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), '🌈 Ton lien Nany Bullet',
+    'Ouvre ce lien sur ton téléphone avec Chrome :\n\n' + lien_() +
+    '\n\nPuis dans Chrome : menu ⋮ > Ajouter à l\'écran d\'accueil > Installer.\n\nCe lien est personnel : ne le transfère à personne.');
+}
+
+/* ---------- Entrée de l'appli ---------- */
+function doPost(e) {
+  var rep;
+  try {
+    var q = JSON.parse(e.postData.contents);
+    if (q.a === 'p_lire' || q.a === 'p_maj') rep = verrou_(function () { return partage_(q); });
+    else if (q.cle !== cle_()) rep = { ok: false, err: 'cle' };
+    else if (q.a === 'sync') rep = verrou_(function () { return sync_(q); });
+    else if (q.a === 'recette') rep = recette_(q.url);
+    else if (q.a === 'etat') rep = { ok: true, liens: liens_() };
+    else if (q.a === 'drive') rep = drive_(q);
+    else if (q.a === 'ia') rep = ia_(q);
+    else if (q.a === 'marmiton') rep = marmiton_(q.q);
+    else if (q.a === 'lier') rep = verrou_(function () { return lier_(q); });
+    else if (q.a === 'mail') { envoyerLien_(); rep = { ok: true }; }
+    else rep = { ok: false, err: 'action' };
+  } catch (x) { rep = { ok: false, err: String(x && x.message || x) }; }
+  return ContentService.createTextOutput(JSON.stringify(rep)).setMimeType(ContentService.MimeType.JSON);
+}
+function verrou_(f) {
+  var l = LockService.getScriptLock();
+  l.waitLock(25000);
+  try { return f(); } finally { SpreadsheetApp.flush(); l.releaseLock(); }
+}
+
+/* ---------- Stockage ---------- */
+function feuille_() {
+  var c = SpreadsheetApp.getActiveSpreadsheet(), f = c.getSheetByName('DONNEES');
+  if (!f) {
+    f = c.insertSheet('DONNEES');
+    f.getRange(1, 1, 1, 5).setValues([['id', 'rev', 'ids Google', 'maj Google', 'contenu (ne pas modifier à la main)']]);
+  }
+  return f;
+}
+function charger_() {
+  var f = feuille_(), n = f.getLastRow(), t = { f: f, m: {}, der: Math.max(n, 1), rev: Number(props_().getProperty('REV') || 0) };
+  if (n > 1) f.getRange(2, 1, n - 1, NCOL).getValues().forEach(function (v, i) {
+    if (!v[0]) return;
+    var j = '';
+    for (var k = 4; k < NCOL; k++) if (v[k]) j += String(v[k]).slice(1);
+    try {
+      t.m[v[0]] = { l: i + 2, rev: Number(v[1]), g: v[2] ? JSON.parse(v[2]) : { ev: [] }, gp: Number(v[3] || 0), it: JSON.parse(j) };
+    } catch (x) { /* ligne abîmée : ignorée */ }
+  });
+  return t;
+}
+function ecrire_(t, r, nouvelleRev) {
+  if (nouvelleRev) { r.rev = ++t.rev; props_().setProperty('REV', String(t.rev)); }
+  if (!r.l) r.l = ++t.der;
+  var j = JSON.stringify(r.it), v = [r.it.id, r.rev, JSON.stringify(r.g), r.gp];
+  if (j.length > MORCEAU * (NCOL - 4)) throw new Error('Note trop longue : ' + r.it.titre);
+  for (var k = 0; k < NCOL - 4; k++) { var p = j.substr(k * MORCEAU, MORCEAU); v.push(p ? '~' + p : ''); }
+  if (r.l > t.f.getMaxRows()) t.f.insertRowsAfter(t.f.getMaxRows(), 200);
+  t.f.getRange(r.l, 1, 1, NCOL).setValues([v]);
+}
+
+/* ---------- Synchronisation ---------- */
+function sync_(q) {
+  var p = props_(), rev = Number(p.getProperty('REV') || 0), items = q.items || [];
+  var tirer = q.force || Date.now() - Number(p.getProperty('TIRE') || 0) > 120000 || !q.google;
+  if (!p.getProperty('CONNECTE')) p.setProperty('CONNECTE', '1');
+  if (!items.length && !tirer && q.depuis === rev && !p.getProperty('RESTE')) return { ok: true, rev: rev, items: [] };
+
+  var t = charger_(), errs = [], google = null;
+  items.forEach(function (it) {
+    if (!it || !it.id || !it.k) return;
+    if (/^td_/.test(it.id)) it.td = it.id.slice(3);
+    if (/^no_/.test(it.id)) it.no = 1;
+    var r = t.m[it.id];
+    if (r && r.it.maj >= it.maj) { if (r.it.maj > it.maj) ecrire_(t, r, true); return; }
+    if (!r) r = t.m[it.id] = { g: { ev: [] }, gp: 0 };
+    r.it = it; r.gp = 0;
+    ecrire_(t, r, true);
+  });
+  if (tirer) {
+    try { google = tirer_(t); p.setProperty('TIRE', String(Date.now())); }
+    catch (x) { errs.push('Lecture Google : ' + x.message); }
+  }
+  if (tirer) {
+    try { todoTirer_(t); } catch (x) { errs.push('Todoist : ' + x.message); }
+    try { notionTirer_(t); } catch (x) { errs.push('Notion : ' + x.message); }
+  }
+  var reste = pousser_(t, errs, q.force);
+  if (t.encore) { reste = true; p.setProperty('TIRE', String(Date.now() - 110000)); }
+  if (reste) p.setProperty('RESTE', '1'); else p.deleteProperty('RESTE');
+  var depuis = q.depuis > t.rev ? 0 : Number(q.depuis || 0), sortie = [];
+  for (var id in t.m) if (t.m[id].rev > depuis) sortie.push(t.m[id].it);
+  return { ok: true, rev: t.rev, items: sortie, google: google, reste: reste, errs: errs, liens: liens_() };
+}
+
+/* ---------- Vers Google ---------- */
+function pousser_(t, errs, force) {
+  var n = 0, reste = false;
+  for (var id in t.m) {
+    var r = t.m[id];
+    if (r.gp !== 0 && !(force && r.gp < 0)) continue;
+    var g = r.it.g || {}, vide = !(g.ev && g.ev.length) && !g.task && !(r.g.ev && r.g.ev.length) && !r.g.tk && !r.it.td;
+    if (vide) { r.gp = 1; ecrire_(t, r); continue; }
+    if (n++ >= MAX_ENVOIS) { reste = true; break; }
+    try { r.gp = Math.max(pousserEv_(r, g.ev || []), r.it.td ? todoPousser_(r) : pousserTache_(r, g.task), 1); }
+    catch (x) { r.gp = -1; errs.push((r.it.titre || '') + ' : ' + x.message); }
+    ecrire_(t, r);
+  }
+  return reste;
+}
+function corpsEv_(s, id) {
+  var b = {
+    summary: s.s, description: s.desc || '', location: s.loc || '', colorId: s.col || undefined, status: 'confirmed',
+    visibility: s.priv ? 'private' : 'default', extendedProperties: { private: { nany: id } },
+    reminders: { useDefault: false, overrides: (s.rem || []).slice(0, 5).map(function (m) { return { method: 'popup', minutes: m }; }) }
+  };
+  if (s.t) {
+    var f = s.fin && s.fin > s.t ? s.d + 'T' + s.fin + ':00' : plus_(s.d, s.t, s.dur || 60);
+    b.start = { dateTime: s.d + 'T' + s.t + ':00', timeZone: TZ };
+    b.end = { dateTime: f, timeZone: TZ };
+  } else {
+    b.start = { date: s.d };
+    b.end = { date: plus_(s.df || s.d, '00:00', 1440).slice(0, 10) };
+    b.transparency = 'transparent';
+  }
+  if (s.rr) b.recurrence = ['RRULE:' + s.rr];
+  return b;
+}
+function plus_(d, h, min) {
+  var a = d.split('-').map(Number), b = h.split(':').map(Number);
+  return new Date(Date.UTC(a[0], a[1] - 1, a[2], b[0], b[1] + min)).toISOString().slice(0, 19);
+}
+function perdu_(x) { return /not found|deleted|404|410|introuvable|supprim/i.test(x.message); }
+function pousserEv_(r, evs) {
+  var ids = r.g.ev = r.g.ev || [], der = 0;
+  evs.forEach(function (s, i) {
+    var c = corpsEv_(s, r.it.id), e = null;
+    if (ids[i]) try { e = Calendar.Events.update(c, 'primary', ids[i]); } catch (x) { if (!perdu_(x)) throw x; }
+    if (!e) e = Calendar.Events.insert(c, 'primary');
+    ids[i] = e.id; der = Math.max(der, Date.parse(e.updated) || 0);
+  });
+  while (ids.length > evs.length) {
+    try { Calendar.Events.remove('primary', ids[ids.length - 1]); } catch (x) { if (!perdu_(x)) throw x; }
+    ids.pop();
+  }
+  return der;
+}
+function pousserTache_(r, s) {
+  if (!s) {
+    if (r.g.tk) {
+      try { Tasks.Tasks.remove(r.g.tl, r.g.tk); } catch (x) { if (!perdu_(x)) throw x; }
+      delete r.g.tk; delete r.g.tl;
+    }
+    return 0;
+  }
+  var c = { title: s.titre, notes: s.notes || '', status: s.fait ? 'completed' : 'needsAction', due: s.d ? s.d + 'T00:00:00.000Z' : null }, e = null;
+  if (!s.fait) c.completed = null;
+  if (r.g.tk) try { e = Tasks.Tasks.patch(c, r.g.tl, r.g.tk); } catch (x) { if (!perdu_(x)) throw x; }
+  if (!e) { r.g.tl = listeNany_(); e = Tasks.Tasks.insert(c, r.g.tl); }
+  r.g.tk = e.id;
+  return Date.parse(e.updated) || 0;
+}
+function listeNany_() {
+  var id = props_().getProperty('LISTE');
+  if (id) return id;
+  id = Tasks.Tasklists.insert({ title: 'Nany Bullet' }).id;
+  props_().setProperty('LISTE', id);
+  return id;
+}
+
+/* ---------- Depuis Google ---------- */
+function pages_(f, opt) {
+  var tout = [], r;
+  do { r = f(opt); tout = tout.concat(r.items || []); opt.pageToken = r.nextPageToken; } while (r.nextPageToken && tout.length < 5000);
+  return tout;
+}
+function modifier_(t, r, ch, maj) {
+  for (var k in ch) r.it[k] = ch[k];
+  r.it.maj = Math.max(Date.now(), (r.it.maj || 0) + 1);
+  r.it.recalc = true;
+  r.gp = maj;
+  ecrire_(t, r, true);
+}
+function quand_(x) {
+  if (x.date) return { d: x.date, t: '' };
+  var j = new Date(x.dateTime);
+  return { d: Utilities.formatDate(j, TZ, 'yyyy-MM-dd'), t: Utilities.formatDate(j, TZ, 'HH:mm') };
+}
+function tirer_(t) {
+  var p = props_(), der = Number(p.getProperty('TIRE') || 0), debut = Date.now(), parEv = {}, parTk = {};
+  for (var id in t.m) {
+    var r = t.m[id];
+    if (r.g.ev && r.g.ev[0]) parEv[r.g.ev[0]] = r;
+    if (r.g.tk) parTk[r.g.tk] = r;
+  }
+  // 1. Rendez-vous Nany Bullet modifiés ou supprimés directement dans Google Agenda
+  if (der) {
+    var opt = { updatedMin: new Date(der - 60000).toISOString(), showDeleted: true, singleEvents: false, maxResults: 250 }, chg = [];
+    try { chg = pages_(function (o) { return Calendar.Events.list('primary', o); }, opt); } catch (x) { if (!/410|too long|updatedMin/i.test(x.message)) throw x; }
+    chg.forEach(function (e) {
+      var r = parEv[e.id], maj = Date.parse(e.updated) || 0;
+      if (!r || r.gp === 0 || maj <= r.gp + 2000 || r.it.sup || r.it.k === 'medoc') return;
+      if (e.status === 'cancelled') { r.g.ev.shift(); modifier_(t, r, { sup: true }, 0); return; }
+      var s = (r.it.g && r.it.g.ev || [])[0], c = {}, q = quand_(e.start), f = quand_(e.end);
+      if (!s) return;
+      if (e.summary && e.summary !== s.s) c.titre = e.summary.indexOf(s.p || '\u0000') === 0 ? e.summary.slice(s.p.length) : e.summary;
+      if (r.it.k !== 'anniv') {
+        if (q.d !== s.d) c.d = q.d;
+        if (q.t !== (s.t || '')) c.t = q.t;
+        if (q.t && q.d === f.d && (s.fin || c.t !== undefined) && f.t !== s.fin) c.fin = f.t;
+      }
+      if ((e.location || '') !== (s.loc || '')) c.lieu = e.location || '';
+      if (Object.keys(c).length) modifier_(t, r, c, maj); else { r.gp = maj; ecrire_(t, r); }
+    });
+  }
+  // 2. Google Tasks, dans les deux sens
+  pages_(function (o) { return Tasks.Tasklists.list(o); }, { maxResults: 100 }).forEach(function (l) {
+    var o = { maxResults: 100, showCompleted: true, showHidden: true, showDeleted: true };
+    if (der) o.updatedMin = new Date(der - 60000).toISOString();
+    pages_(function (o) { return Tasks.Tasks.list(l.id, o); }, o).forEach(function (k) {
+      var r = parTk[k.id], maj = Date.parse(k.updated) || 0, fait = k.status === 'completed', d = k.due ? k.due.slice(0, 10) : '';
+      if (r) {
+        if (r.gp === 0 || maj <= r.gp + 2000 || r.it.sup) return;
+        if (k.deleted) { delete r.g.tk; delete r.g.tl; modifier_(t, r, { sup: true }, 0); return; }
+        var s = r.it.g && r.it.g.task || {}, c = {};
+        if (k.title !== s.titre) c.titre = k.title;
+        if (d !== (s.d || '')) c.d = d;
+        if (fait !== !!s.fait) c.fait = fait;
+        if ((k.notes || '') !== (s.notes || '')) c.notes = k.notes || '';
+        if (Object.keys(c).length) modifier_(t, r, c, maj); else { r.gp = maj; ecrire_(t, r); }
+      } else if (!k.deleted && !fait && k.title && !t.m['gt_' + k.id]) {
+        var n = t.m['gt_' + k.id] = { g: { ev: [], tl: l.id, tk: k.id }, gp: maj, it: {
+          id: 'gt_' + k.id, k: 'tache', rub: 'todo', titre: k.title, d: d, notes: k.notes || '', lg: l.title, maj: Date.now(),
+          g: { ev: [], task: { titre: k.title, d: d, notes: k.notes || '', fait: false } } } };
+        ecrire_(t, n, true);
+      }
+    });
+  });
+  // 3. Le reste de Google Agenda, en lecture
+  var sortie = [];
+  pages_(function (o) { return Calendar.CalendarList.list(o); }, { maxResults: 100 }).filter(function (c) { return c.selected || c.primary; }).slice(0, 12).forEach(function (c) {
+    var evs = [];
+    try {
+      evs = pages_(function (o) { return Calendar.Events.list(c.id, o); }, { singleEvents: true, maxResults: 2500,
+        timeMin: new Date(debut - 31 * 864e5).toISOString(), timeMax: new Date(debut + 370 * 864e5).toISOString() });
+    } catch (x) { return; }
+    evs.forEach(function (e) {
+      var x = e.extendedProperties && e.extendedProperties.private;
+      if (e.status === 'cancelled' || !e.start || x && x.nany) return;
+      var a = quand_(e.start), b = quand_(e.end || e.start), fin = b.d;
+      if (e.start.date && fin > a.d) fin = plus_(fin, '00:00', -1440).slice(0, 10);
+      sortie.push({ i: e.id, c: c.summaryOverride || c.summary, co: c.backgroundColor, s: e.summary || '(sans titre)', d: a.d, t: a.t, fin: b.t, df: fin, l: e.location || '', u: e.htmlLink });
+    });
+  });
+  return sortie;
+}
+
+/* ---------- Todoist et Notion : clés rangées ici, jamais renvoyées à l'appli ---------- */
+function liens_() { return { v: 5, todoist: !!props_().getProperty('TODOIST'), notion: !!props_().getProperty('NOTION'), gemini: !!props_().getProperty('GEMINI') }; }
+function lier_(q) {
+  var n = { todoist: 'TODOIST', notion: 'NOTION', gemini: 'GEMINI' }[q.svc], j = String(q.jeton || '').trim();
+  if (!n) return { ok: false, err: 'service' };
+  if (!j) props_().deleteProperty(n);
+  else {
+    if (n === 'GEMINI') gemini_('get', 'models?pageSize=1', null, j); else if (n === 'TODOIST') todo_('get', 'tasks?limit=1', null, j); else notion_('get', 'users/me', null, j);
+    props_().setProperty(n, j);
+  }
+  props_().deleteProperty('TIRE');
+  return { ok: true, liens: liens_() };
+}
+function web_(url, opt) {
+  opt.muteHttpExceptions = true;
+  var r = UrlFetchApp.fetch(url, opt), c = r.getResponseCode();
+  if (c === 429) throw new Error('quota');
+  if (c === 503) throw new Error('service occupé');
+  if (c === 401 || c === 403) throw new Error('clé refusée ou expirée');
+  if (c === 404) throw new Error('404 introuvable');
+  if (c >= 300) throw new Error('réponse ' + c);
+  var x = r.getContentText();
+  return x ? JSON.parse(x) : null;
+}
+function todo_(m, ch, corps, j) {
+  var o = { method: m, headers: { Authorization: 'Bearer ' + (j || props_().getProperty('TODOIST')) } };
+  if (corps) { o.contentType = 'application/json'; o.payload = JSON.stringify(corps); }
+  return web_('https://api.todoist.com/api/v1/' + ch, o);
+}
+function todoTout_(ch) {
+  var tout = [], c = '', r;
+  do { r = todo_('get', ch + '?limit=200' + (c ? '&cursor=' + encodeURIComponent(c) : '')); tout = tout.concat(r.results || []); c = r.next_cursor; } while (c);
+  return tout;
+}
+function todoLu_(k) {
+  var x = k.due && k.due.date || '', q = { d: x.slice(0, 10), t: x.slice(11, 16) };
+  if (/T.*Z$/.test(x)) q = quand_({ dateTime: x });
+  return { c: k.content, n: k.description || '', d: q.d, t: q.t, r: k.due && k.due.is_recurring ? k.due.string || 'oui' : '' };
+}
+function todoTirer_(t) {
+  if (!props_().getProperty('TODOIST')) return;
+  var pr = {}, vus = {}, n = 0;
+  todoTout_('projects').forEach(function (p) { pr[p.id] = p.inbox_project || p.is_inbox_project ? 'Todoist' : p.name; });
+  todoTout_('tasks').forEach(function (k) {
+    if (k.checked || k.is_deleted) return;
+    var id = 'td_' + k.id, r = t.m[id], v = todoLu_(k); vus[id] = 1;
+    if (!r) {
+      r = t.m[id] = { g: { ev: [], td: v }, gp: 1, it: { id: id, k: 'tache', rub: 'todo', td: String(k.id), titre: v.c, notes: v.n, d: v.d, t: v.t, recTd: v.r, lg: pr[k.project_id] || 'Todoist', maj: Date.now(), g: { ev: [], task: null } } };
+      ecrire_(t, r, true); return;
+    }
+    if (r.gp === 0 || r.it.sup) return;
+    var a = r.g.td || {}, c = {};
+    if (v.c !== a.c) c.titre = v.c;
+    if (v.n !== a.n) c.notes = v.n;
+    if (v.d !== a.d) c.d = v.d;
+    if (v.t !== a.t) c.t = v.t;
+    if (v.r !== a.r) c.recTd = v.r;
+    if (r.it.fait) c.fait = false;
+    if (Object.keys(c).length) { r.g.td = v; modifier_(t, r, c, 1); }
+  });
+  // Absente de la liste : terminée ou supprimée dans Todoist
+  for (var id in t.m) {
+    var r = t.m[id];
+    if (!r.it.td || vus[id] || r.gp === 0 || r.it.sup || r.it.fait || n++ >= 20) continue;
+    var k = null;
+    try { k = todo_('get', 'tasks/' + r.it.td); } catch (x) { if (!perdu_(x)) throw x; }
+    if (!k || k.is_deleted) modifier_(t, r, { sup: true }, 0); else if (k.checked) modifier_(t, r, { fait: true }, 1);
+  }
+}
+function todoPousser_(r) {
+  if (!props_().getProperty('TODOIST')) return 0;
+  var it = r.it, a = r.g.td || {}, ch = 'tasks/' + it.td, c = {};
+  try {
+    if (it.sup) { if (!a.sup) todo_('delete', ch); r.g.td = { sup: true }; return 0; }
+    if (!it.fait && a.fait) { todo_('post', ch + '/reopen'); a.fait = false; }
+    if (it.titre !== a.c) c.content = it.titre;
+    if ((it.notes || '') !== a.n) c.description = it.notes || '';
+    // la répétition appartient à Todoist : on ne change pas la date d'une tâche répétée là-bas
+    if (!a.r && ((it.d || '') !== a.d || (it.t || '') !== a.t)) {
+      if (it.d && it.t) { c.due_string = it.d + ' ' + it.t; c.due_lang = 'en'; } else if (it.d) c.due_date = it.d; else c.due_string = 'no date';
+    }
+    if (Object.keys(c).length) todo_('post', ch, c);
+    if (it.fait && !a.fait) todo_('post', ch + '/close');
+    r.g.td = { c: it.titre, n: it.notes || '', d: a.r ? a.d : it.d || '', t: a.r ? a.t : it.t || '', r: a.r || '', fait: !!it.fait };
+  } catch (x) { if (!perdu_(x)) throw x; }
+  return 0;
+}
+/* Gemini : les consignes viennent de l'appli, le moteur ne fait que passer l'appel avec la clé */
+function gemini_(m, ch, corps, j) {
+  var o = { method: m, headers: { 'x-goog-api-key': j || props_().getProperty('GEMINI') } };
+  if (corps) { o.contentType = 'application/json'; o.payload = JSON.stringify(corps); }
+  try { return web_('https://generativelanguage.googleapis.com/v1beta/' + ch, o); }
+  catch (x) { if (m === 'get' && /réponse 400/.test(x.message)) throw new Error('clé refusée ou expirée'); throw x; }
+}
+function ia_(q) {
+  if (!props_().getProperty('GEMINI')) return { ok: false, err: 'clé absente' };
+  if (!/^gemini-[\w.-]+$/.test(q.m || '')) return { ok: false, err: 'modèle' };
+  var p = [{ text: String(q.prompt) }], c = { contents: [{ role: 'user', parts: p }] };
+  if (q.audio) p.push({ inline_data: { mime_type: String(q.mime), data: q.audio } });
+  if (q.schema) c.generationConfig = { response_mime_type: 'application/json', response_schema: q.schema };
+  var r = gemini_('post', 'models/' + q.m + ':generateContent', c), k = r.candidates && r.candidates[0], t = '';
+  (k && k.content && k.content.parts || []).forEach(function (x) { if (x.text && !x.thought) t += x.text; });
+  if (!t || k.finishReason && k.finishReason !== 'STOP') return { ok: false, err: 'réponse incomplète ' + (k && k.finishReason || '') };
+  return { ok: true, texte: t };
+}
+/* ---------- Google Drive : voit le nom des documents, n'ouvre et ne modifie que ce qu'il a créé ---------- */
+var GT = { doc: 'application/vnd.google-apps.document', slide: 'application/vnd.google-apps.presentation', sheet: 'application/vnd.google-apps.spreadsheet' };
+function dossier_() {
+  var id = props_().getProperty('DOSSIER');
+  if (id) try { if (!Drive.Files.get(id, { fields: 'id,trashed' }).trashed) return id; } catch (x) { if (!perdu_(x)) throw x; }
+  id = Drive.Files.create({ name: 'Nany Bullet', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' }).id;
+  props_().setProperty('DOSSIER', id);
+  return id;
+}
+function drive_(q) {
+  var F = 'id,name,mimeType,modifiedTime,webViewLink', f = function (x) { return { n: x.name, m: x.mimeType, d: x.modifiedTime, u: x.webViewLink }; };
+  var nom = String(q.nom || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 150) || 'Sans titre', b;
+  if (q.op === 'liste') {
+    var d = props_().getProperty('DOSSIER'), T = Object.keys(GT).map(function (k) { return "mimeType = '" + GT[k] + "'"; });
+    if (d && !q.type) T.push("'" + d + "' in parents");
+    var r = Drive.Files.list({ q: "trashed = false and (" + (GT[q.type] ? "mimeType = '" + GT[q.type] + "'" : T.join(' or ')) + ")" + (q.q ? " and name contains '" + String(q.q).slice(0, 100).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'" : ''),
+      orderBy: 'modifiedTime desc', pageSize: 40, fields: 'files(' + F + ')' });
+    return { ok: true, l: (r.files || []).map(f) };
+  }
+  if (q.op === 'creer') { if (!GT[q.type]) return { ok: false, err: 'type' }; return { ok: true, f: f(Drive.Files.create({ name: nom, mimeType: GT[q.type], parents: [verrou_(dossier_)] }, null, { fields: F })) }; }
+  if (q.op === 'texte') { b = Utilities.newBlob(String(q.html), 'text/html', nom); return { ok: true, f: f(Drive.Files.create({ name: nom, mimeType: GT.doc, parents: [verrou_(dossier_)] }, b, { fields: F })) }; }
+  if (q.op === 'fichier') { b = Utilities.newBlob(Utilities.base64Decode(q.data), String(q.mime), nom); return { ok: true, f: f(Drive.Files.create({ name: nom, parents: [verrou_(dossier_)] }, b, { fields: F })) }; }
+  return { ok: false, err: 'op' };
+}
+var NV = '2026-03-11';
+function notion_(m, ch, corps, j) {
+  var o = { method: m, headers: { Authorization: 'Bearer ' + (j || props_().getProperty('NOTION')), 'Notion-Version': NV } };
+  if (corps) { o.contentType = 'application/json'; o.payload = JSON.stringify(corps); }
+  return web_('https://api.notion.com/v1/' + ch, o);
+}
+function notionTitre_(p) {
+  for (var k in p.properties || {}) if (p.properties[k].type === 'title') return (p.properties[k].title || []).map(function (x) { return x.plain_text; }).join('');
+  return '';
+}
+function notionTexte_(s) {
+  return String(s || '').replace(/^(\s*)- \[x\] /gim, '$1☑ ').replace(/^(\s*)- \[ \] /gm, '$1☐ ').replace(/^(\s*)- /gm, '$1• ').replace(/^#+ /gm, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\(([^)]*)\)/g, '$1').replace(/<[^>]+>/g, '').replace(/\*\*|`/g, '').replace(/\\([*_~`$[\]<>{}|^\\-])/g, '$1').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200000);
+}
+/* Notion : en lecture. Les pages modifiées sont relues, 10 au plus par passage. */
+function notionTirer_(t) {
+  if (!props_().getProperty('NOTION')) return;
+  var c = null, r, afaire = [], n = 0;
+  do {
+    var q = { filter: { property: 'object', value: 'page' }, sort: { direction: 'descending', timestamp: 'last_edited_time' }, page_size: 100 };
+    if (c) q.start_cursor = c;
+    r = notion_('post', 'search', q);
+    r.results.forEach(function (p) {
+      var x = t.m['no_' + p.id.replace(/-/g, '')];
+      if (p.in_trash || p.archived || x && (x.it.sup || x.it.nd === p.last_edited_time)) return;
+      afaire.push(p);
+    });
+    c = r.has_more ? r.next_cursor : null;
+  } while (c && ++n < 5 && afaire.length < 10);
+  var lot = afaire.slice(0, 10);
+  if (!lot.length) return;
+  var J = props_().getProperty('NOTION');
+  UrlFetchApp.fetchAll(lot.map(function (p) {
+    return { url: 'https://api.notion.com/v1/pages/' + p.id + '/markdown?markdown_version=v2', headers: { Authorization: 'Bearer ' + J, 'Notion-Version': NV }, muteHttpExceptions: true };
+  })).forEach(function (h, i) {
+    if (h.getResponseCode() !== 200) return; // réessayé au prochain passage
+    var p = lot[i], id = 'no_' + p.id.replace(/-/g, ''), r = t.m[id], v = { titre: notionTitre_(p) || 'Page sans titre', notes: notionTexte_(JSON.parse(h.getContentText()).markdown), nd: p.last_edited_time, url: p.url };
+    if (r) { for (var k in v) r.it[k] = v[k]; r.it.maj = Math.max(Date.now(), r.it.maj + 1); }
+    else { r = t.m[id] = { g: { ev: [] }, gp: 1, it: { id: id, k: 'reunion', rub: 'reunions', no: 1, maj: Date.now(), g: { ev: [], task: null } } }; for (var k2 in v) r.it[k2] = v[k2]; }
+    ecrire_(t, r, true);
+  });
+  t.encore = afaire.length > lot.length || !!c;
+}
+
+/* ---------- Listes partagées : le code ne donne accès qu'à UNE liste ---------- */
+function partage_(q) {
+  var tok = String(q.tok || ''), t = charger_(), L = null, id;
+  if (tok.length >= 20) for (id in t.m) if (t.m[id].it.k === 'liste' && !t.m[id].it.sup && t.m[id].it.part === tok) L = t.m[id].it;
+  if (!L) return { ok: false, err: 'partage' };
+  if (q.a === 'p_maj') {
+    var x = q.item || {}, r = t.m[x.id];
+    if (r && r.it.liste !== L.id) return { ok: false, err: 'partage' };
+    if (!r) {
+      if (!/^[\w-]{8,60}$/.test(x.id || '') || !x.titre) return { ok: false, err: 'partage' };
+      r = t.m[x.id] = { g: { ev: [] }, gp: 0, it: { id: x.id, k: L.rub === 'courses' ? 'course' : 'tache', rub: L.rub, liste: L.id, titre: '' } };
+    }
+    if (x.titre !== undefined) r.it.titre = String(x.titre).slice(0, 200);
+    if (x.qte !== undefined) r.it.qte = String(x.qte).slice(0, 12);
+    if (x.unite !== undefined) r.it.unite = String(x.unite).slice(0, 30);
+    if (x.rayon !== undefined) r.it.rayon = String(x.rayon).slice(0, 40);
+    if (x.fait !== undefined) r.it.fait = !!x.fait;
+    r.it.maj = Math.max(Date.now(), (r.it.maj || 0) + 1);
+    r.it.recalc = true;
+    ecrire_(t, r, true);
+  }
+  var s = [];
+  for (id in t.m) { var i = t.m[id].it; if (i.liste === L.id && !i.sup) s.push({ id: i.id, titre: i.titre, fait: !!i.fait, rayon: i.rayon || '', qte: i.qte || '', unite: i.unite || '' }); }
+  return { ok: true, titre: L.titre, rub: L.rub, items: s };
+}
+
+/* ---------- Recherche Marmiton : première page de résultats ---------- */
+function marmiton_(q) {
+  q = String(q || '').trim().slice(0, 80);
+  if (!q) return { ok: true, l: [] };
+  var r = UrlFetchApp.fetch('https://www.marmiton.org/recettes/recherche.aspx?aqt=' + encodeURIComponent(q), { muteHttpExceptions: true, headers: { 'Accept-Language': 'fr' } });
+  if (r.getResponseCode() !== 200) return { ok: false, err: 'Marmiton ne répond pas' };
+  var h = r.getContentText(), re = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi, m, l = [];
+  while ((m = re.exec(h))) try {
+    [].concat(JSON.parse(m[1])).forEach(function (o) {
+      [].concat(o['@graph'] || o).forEach(function (x) {
+        if (x['@type'] === 'ItemList') (x.itemListElement || []).forEach(function (i) {
+          if (/^https:\/\/www\.marmiton\.org\/recettes\/recette_/.test(i.url || '')) l.push({ titre: i.name, url: i.url, img: /^https:/.test(i.image || '') ? i.image : '' });
+        });
+      });
+    });
+  } catch (x) { /* suivant */ }
+  return { ok: true, l: l };
+}
+
+/* ---------- Recettes depuis un lien ---------- */
+function recette_(url) {
+  if (!/^https:\/\//.test(url || '')) return { ok: false, err: 'Lien invalide' };
+  var h = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { 'Accept-Language': 'fr' } }).getContentText();
+  var re = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi, m, R = null;
+  function chercher(o) {
+    if (!o || typeof o !== 'object' || R) return;
+    if ([].concat(o['@type'] || []).indexOf('Recipe') >= 0) { R = o; return; }
+    if (Array.isArray(o)) o.forEach(chercher); else if (o['@graph']) chercher(o['@graph']);
+  }
+  while ((m = re.exec(h)) && !R) try { chercher(JSON.parse(m[1])); } catch (x) { /* suivant */ }
+  if (!R) return { ok: false, err: 'Recette non trouvée sur cette page' };
+  var et = [];
+  (function lire(o) {
+    if (!o) return;
+    if (Array.isArray(o)) o.forEach(lire);
+    else if (typeof o === 'string') et.push(o);
+    else if (o.itemListElement) lire(o.itemListElement);
+    else if (o.text) et.push(o.text);
+  })(R.recipeInstructions);
+  var img = [].concat(R.image || [])[0]; if (img && img.url) img = img.url;
+  function net(s) {
+    return String(s).replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&#0?39;|&rsquo;/g, '\'').replace(/&quot;/g, '"')
+      .replace(/&eacute;/g, 'é').replace(/&egrave;/g, 'è').replace(/&agrave;/g, 'à').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  }
+  var d = String(R.totalTime || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/);
+  return { ok: true, r: { titre: net(R.name || ''), url: url, img: /^https:/.test(img || '') ? img : '', pers: net([].concat(R.recipeYield || '')[0]),
+    min: d ? (Number(d[1] || 0) * 1440 + Number(d[2] || 0) * 60 + Number(d[3] || 0)) : 0,
+    ingr: [].concat(R.recipeIngredient || []).map(net).filter(String), etapes: et.map(net).filter(String) } };
+}
